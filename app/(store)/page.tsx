@@ -5,13 +5,12 @@ import { getStorefront } from "@/lib/services/catalog";
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const { banners, categories } = await getStorefront();
+  const { banners, categories, popularCategories } = await getStorefront();
 
   return (
     <>
       <section
-        className="bg-cover bg-center bg-repeat-y pb-3 pt-2 md:pb-6"
-        style={{ backgroundImage: "url('/swiper_bg.svg')" }}
+        className="pb-3 pt-2 md:pb-6"
         aria-label="Promotions"
       >
         <div className="mx-auto max-w-6xl px-3">
@@ -35,7 +34,7 @@ export default async function HomePage() {
         </div>
       </section>
 
-      <CategoryShowcase categories={categories} />
+      <CategoryShowcase categories={categories} popularCategories={popularCategories} />
     </>
   );
 }

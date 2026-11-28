@@ -2,6 +2,9 @@
 
 @import "tailwindcss";
 
+/* Store dark mode: applied by class on the store layout wrapper. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --color-accent-orange: #f96000;
   --color-primary: #121212;
@@ -39,6 +42,24 @@
   }
   100% {
     left: 125%;
+  }
+}
+
+@keyframes maint-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+@keyframes banner-shine {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
   }
 }
 
@@ -234,3 +255,41 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+ * Customer store dark theme. The store wrapper carries `.dark`, so these remaps
+ * only affect the customer storefront and account pages, never the admin panel.
+ */
+.dark {
+  color-scheme: dark;
+  background-color: #0b0b10;
+  color: #ececf1;
+}
+body:has(.dark) {
+  background-color: #0b0b10;
+}
+.dark .bg-white { background-color: #15151d; }
+.dark .bg-gray-50 { background-color: #1a1a23; }
+.dark .bg-gray-100 { background-color: #22222c; }
+.dark .bg-gray-200 { background-color: #2b2b36; }
+.dark .bg-gray-50\/50 { background-color: rgb(26 26 35 / 0.5); }
+.dark .bg-gray-50\/60 { background-color: rgb(26 26 35 / 0.6); }
+.dark .bg-gray-50\/70 { background-color: rgb(26 26 35 / 0.7); }
+.dark .bg-gray-50\/80 { background-color: rgb(26 26 35 / 0.8); }
+.dark .text-gray-950 { color: #f5f5f8; }
+.dark .text-gray-900 { color: #f0f0f4; }
+.dark .text-gray-800 { color: #e4e4ea; }
+.dark .text-gray-700 { color: #d2d2da; }
+.dark .text-gray-600 { color: #b6b6c0; }
+.dark .text-gray-500 { color: #9c9ca8; }
+.dark .text-gray-400 { color: #7f7f8b; }
+.dark .text-gray-300 { color: #5c5c68; }
+.dark .border-gray-100,
+.dark .divide-gray-100 > :not(:last-child) { border-color: #24242e; }
+.dark .border-gray-200 { border-color: #2c2c37; }
+.dark .border-gray-300 { border-color: #3d3d4a; }
+.dark .ring-gray-200 { --tw-ring-color: #2c2c37; }
+.dark .placeholder\:text-gray-400::placeholder { color: #7f7f8b; }
+.store-pattern { background-image: url("/swiper_bg.svg"); }
+.dark .store-pattern { background-image: none; }
+.dark .bg-orange-50 { background-color: rgb(249 96 0 / 0.15); }

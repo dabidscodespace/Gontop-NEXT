@@ -1,17 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import {
-  Eye,
-  EyeOff,
-  KeyRound,
-  Link2,
-  Package,
-  Pencil,
-  Plus,
-  Trash2,
-} from "lucide-react";
+import { KeyRound, Link2, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { ActionForm } from "@/components/action-form";
+import { FieldsEditor } from "@/components/admin/fields-editor";
 import {
   btnOnDark,
   Card,
@@ -23,14 +15,20 @@ import {
   textareaCls,
 } from "@/components/admin/ui";
 import { NoAccess } from "@/components/admin/no-access";
+import { TopupProductPicker, type TopupPickerProduct } from "@/components/admin/topup-product-picker";
+import type { ProductField } from "@/db/schema";
 import { getSession } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
-import { listTopupMethodsAdmin } from "@/lib/services/admin-catalog";
-import { deleteTopupMethodAction, saveTopupMethodAction } from "../actions";
+import { listProductsForTopupPicker, listTopupMethodsAdmin } from "@/lib/services/admin-catalog";
+import {
+  deleteTopupMethodAction,
+  saveTopupMethodAction,
+  setTopupMethodProductsAction,
+} from "../actions";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminTopupMethodsPage({
+export default async function AdminProductIdFieldsPage({
   searchParams,
 }: {
   searchParams: Promise<{ edit?: string }>;
@@ -39,69 +37,80 @@ export default async function AdminTopupMethodsPage({
   if (!admin) redirect("/admin/login");
   if (!hasPermission(admin, "products.manage")) return <NoAccess />;
 
-  const [{ edit }, methods] = await Promise.all([searchParams, listTopupMethodsAdmin()]);
-  const editing = edit ? methods.find((method) => method.id === Number(edit)) : null;
+  const [{ edit }, methods, products] = await Promise.all([
+    searchParams,
+    listTopupMethodsAdmin(),
+    listProductsForTopupPicker(),
+  ]);
+  const editing = edit ? methods.find((method) => method.id === Number(edit)) ?? null : null;
   const active = methods.filter((method) => method.isActive).length;
-  const inactive = methods.length - active;
-  const assigned = methods.filter((method) => method.productCount + method.packageCount > 0).length;
+  const usingProducts = products.filter((product) => product.topupMethodId !== null).length;
+  const methodNames = new Map(methods.map((method) => [method.id, method.name]));
+
+  const pickerProducts: TopupPickerProduct[] = products.map((product) => ({
+    id: product.id,
+    name: product.name,
+    gameName: product.gameName,
+    otherMethod:
+      product.topupMethodId !== null && product.topupMethodId !== editing?.id
+        ? methodNames.get(product.topupMethodId) ?? null
+        : null,
+  }));
+  const selectedProductIds = editing
+    ? products.filter((product) => product.topupMethodId === editing.id).map((product) => product.id)
+    : [];
 
   return (
     <div className="space-y-5">
       <PageIdentity
-        eyebrow="Checkout field architecture"
-        title="Top-up methods"
-        description="A focused schema library for UID, Login ID, Server and other customer identifiers—independent from the product catalogue itself."
+        eyebrow="Customer identifiers"
+        title="Product ID fields"
+        description="Define the identifiers customers enter at checkout, such as UID, Server or Login ID. Create a set once, then attach it to the products that need it."
         icon={KeyRound}
         tone="cyan"
-        signal={`${active} active method${active === 1 ? "" : "s"}`}
-        actions={editing ? <Link href="/admin/topup-methods" className={btnOnDark}><Plus className="h-4 w-4" /> New method</Link> : undefined}
+        signal={`${active} active set${active === 1 ? "" : "s"}`}
+        actions={
+          editing ? (
+            <Link href="/admin/topup-methods" className={btnOnDark}>
+              <Plus className="h-4 w-4" /> New set
+            </Link>
+          ) : undefined
+        }
       />
 
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatCard label="All methods" value={methods.length.toLocaleString()} hint="Saved identifier types" icon={KeyRound} tone="blue" />
-        <StatCard label="Active" value={active.toLocaleString()} hint="Available to assign" icon={Eye} tone="emerald" />
-        <StatCard label="Inactive" value={inactive.toLocaleString()} hint="Kept but unavailable" icon={EyeOff} tone="slate" />
-        <StatCard label="In use" value={assigned.toLocaleString()} hint="Assigned to products or packages" icon={Link2} tone="orange" />
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+        <StatCard label="Field sets" value={methods.length.toLocaleString()} hint="Saved identifier sets" icon={KeyRound} tone="blue" />
+        <StatCard label="Active" value={active.toLocaleString()} hint="Available to attach" icon={Link2} tone="emerald" />
+        <StatCard label="Products using a set" value={usingProducts.toLocaleString()} hint="Default set on a product" icon={Pencil} tone="orange" />
       </div>
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.75fr)]">
-        <Card
-          title="Identifier library"
-          icon={KeyRound}
-          description="Product-level assignments act as the default; a package can override them when needed."
-          padded={false}
-        >
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+        <Card title="Field sets" icon={KeyRound}>
           {methods.length === 0 ? (
-            <EmptyState icon={KeyRound} title="No top-up methods yet" description="Create a method before configuring products that need a customer account identifier." />
+            <EmptyState icon={KeyRound} title="No field sets yet" description="Create a set, then attach it to the products that ask for a UID, server or login." />
           ) : (
             <ul className="divide-y divide-gray-100">
               {methods.map((method) => {
-                const usage = method.productCount + method.packageCount;
+                const isEditing = editing?.id === method.id;
                 return (
-                  <li key={method.id} className={`p-4 transition ${editing?.id === method.id ? "bg-orange-50/70" : "hover:bg-gray-50/70"}`}>
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-                      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ${method.isActive ? "bg-orange-50 text-accent-orange ring-orange-100" : "bg-gray-100 text-gray-400 ring-gray-200"}`}><KeyRound className="h-4 w-4" /></span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="font-extrabold text-gray-950">{method.name}</p>
-                          <code className="rounded-md bg-gray-100 px-1.5 py-0.5 text-[10px] font-bold text-gray-500">{method.key}</code>
-                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${method.isActive ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-gray-100 text-gray-500 ring-gray-200"}`}>{method.isActive ? "Active" : "Inactive"}</span>
-                        </div>
-                        <p className="mt-1 text-xs leading-relaxed text-gray-500">{method.description || "No customer guidance has been added."}</p>
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          <UsageChip label="Product defaults" value={method.productCount} />
-                          <UsageChip label="Package overrides" value={method.packageCount} />
-                          <span className="rounded-lg bg-gray-50 px-2 py-1 text-[10px] font-bold text-gray-400">Position {method.sortOrder}</span>
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center justify-end gap-1">
-                        <Link href={`/admin/topup-methods?edit=${method.id}`} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 text-[11px] font-extrabold text-gray-600 shadow-sm transition hover:border-gray-900 hover:bg-gray-950 hover:text-white" aria-label={`Edit ${method.name}`}><Pencil className="h-3.5 w-3.5" /> Edit</Link>
-                        <ActionForm action={deleteTopupMethodAction} submitLabel="Delete" confirm={`Delete the ${method.name} method? ${usage > 0 ? `${method.productCount} product default(s) and ${method.packageCount} package override(s) will lose this assignment. ` : ""}Existing orders keep the method name captured at checkout.`} hideButton>
-                          <input type="hidden" name="id" value={method.id} />
-                          <button type="submit" className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition hover:bg-red-50 hover:text-red-600" aria-label={`Delete ${method.name}`}><Trash2 className="h-4 w-4" /></button>
-                        </ActionForm>
-                      </div>
-                    </div>
+                  <li key={method.id} className={`flex items-center gap-3 py-3 ${isEditing ? "bg-orange-50/60 px-3 -mx-3 rounded-xl" : ""}`}>
+                    <Link href={`/admin/topup-methods?edit=${method.id}`} className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-bold text-gray-900">{method.name}</span>
+                      <span className="block truncate text-xs text-gray-500">
+                        {(method.fields as ProductField[]).length} field{(method.fields as ProductField[]).length === 1 ? "" : "s"} · {method.productCount} product{method.productCount === 1 ? "" : "s"}
+                        {!method.isActive && " · inactive"}
+                      </span>
+                    </Link>
+                    <ActionForm action={deleteTopupMethodAction} submitLabel="Delete" hideButton>
+                      <input type="hidden" name="id" value={method.id} />
+                      <button
+                        type="submit"
+                        aria-label={`Delete ${method.name}`}
+                        className="rounded-lg p-2 text-gray-400 hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </ActionForm>
                   </li>
                 );
               })}
@@ -109,42 +118,57 @@ export default async function AdminTopupMethodsPage({
           )}
         </Card>
 
-        <div className="xl:sticky xl:top-[84px]">
-          <Card
-            title={editing ? `Edit ${editing.name}` : "Create a method"}
-            icon={editing ? Pencil : Plus}
-            description={editing ? "The key stays fixed so existing assignments remain stable." : "Create a reusable identifier that products and packages can request."}
-          >
-            <ActionForm action={saveTopupMethodAction} submitLabel={editing ? "Save method" : "Create method"} className="space-y-4">
-              {editing && <input type="hidden" name="id" value={editing.id} />}
-              <Field label="Customer-facing name" hint="For example UID, Login ID or Player ID.">
-                <input name="name" defaultValue={editing?.name ?? ""} placeholder="UID" required maxLength={80} className={inputCls} />
-              </Field>
-              <Field label="Internal key" hint={editing ? "Keys cannot change after creation." : "Leave blank to generate it from the name."}>
-                <input name="key" defaultValue={editing?.key ?? ""} placeholder="uid" readOnly={Boolean(editing)} className={`${inputCls} ${editing ? "bg-gray-50 text-gray-500" : ""}`} />
-              </Field>
-              <Field label="Customer guidance" hint="Explain where the customer can find this value.">
-                <textarea name="description" rows={3} maxLength={500} defaultValue={editing?.description ?? ""} placeholder="Find this in your in-game profile." className={textareaCls} />
-              </Field>
-              <div className="grid grid-cols-2 items-end gap-3">
-                <Field label="Display order" hint="Lower appears first.">
-                  <input name="sortOrder" type="number" defaultValue={String(editing?.sortOrder ?? methods.length)} className={inputCls} />
-                </Field>
-                <label className="flex h-11 cursor-pointer items-center gap-2 rounded-xl border border-gray-200 px-3 text-sm font-bold text-gray-700 transition hover:bg-gray-50">
-                  <input type="checkbox" name="isActive" defaultChecked={editing ? editing.isActive : true} className="h-4 w-4 accent-orange-500" /> Active
-                </label>
-              </div>
-              {editing && editing.productCount + editing.packageCount > 0 && (
-                <div className="flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs leading-relaxed text-blue-800"><Package className="mt-0.5 h-3.5 w-3.5 shrink-0" /> Used by {editing.productCount} product default(s) and {editing.packageCount} package override(s).</div>
+        <div className="space-y-5">
+          <Card title={editing ? `Edit ${editing.name}` : "New field set"} icon={editing ? Pencil : Plus}>
+            <ActionForm action={saveTopupMethodAction} submitLabel={editing ? "Save set" : "Create set"}>
+              {editing && (
+                <>
+                  <input type="hidden" name="id" value={editing.id} />
+                  <input type="hidden" name="key" value={editing.key} />
+                </>
               )}
+              <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_120px]">
+                <Field label="Name">
+                  <input name="name" required maxLength={80} defaultValue={editing?.name ?? ""} placeholder="Player ID" className={inputCls} />
+                </Field>
+                <Field label="Sort order">
+                  <input type="number" name="sortOrder" defaultValue={editing?.sortOrder ?? 0} className={inputCls} />
+                </Field>
+              </div>
+              <Field label="Description" hint="Shown to admins only.">
+                <textarea name="description" rows={2} maxLength={500} defaultValue={editing?.description ?? ""} className={textareaCls} />
+              </Field>
+              <label className="flex items-center gap-2 text-sm font-bold text-gray-700">
+                <input type="checkbox" name="isActive" defaultChecked={editing?.isActive ?? true} className="h-4 w-4 accent-orange-500" />
+                Active
+              </label>
+              <div>
+                <p className="mb-2 text-xs font-black uppercase tracking-wide text-gray-500">Customer fields</p>
+                <FieldsEditor key={editing?.id ?? "new"} initial={(editing?.fields ?? []) as ProductField[]} />
+              </div>
             </ActionForm>
           </Card>
+
+          {editing ? (
+            <Card title="Products using this set" icon={Link2}>
+              <p className="mb-4 text-xs text-gray-500">
+                Products checked here use this set by default. Packages with their own top-up method keep it.
+              </p>
+              <TopupProductPicker
+                key={editing.id}
+                methodId={editing.id}
+                products={pickerProducts}
+                initialSelected={selectedProductIds}
+                action={setTopupMethodProductsAction}
+              />
+            </Card>
+          ) : (
+            <Card title="Products using a set" icon={Link2}>
+              <p className="text-sm text-gray-500">Choose a field set on the left to pick the products that use it.</p>
+            </Card>
+          )}
         </div>
       </div>
     </div>
   );
-}
-
-function UsageChip({ label, value }: { label: string; value: number }) {
-  return <span className="rounded-lg bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-700">{label}: {value.toLocaleString()}</span>;
 }

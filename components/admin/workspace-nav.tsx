@@ -29,17 +29,23 @@ export function WorkspaceNav({
   active,
   compact = false,
   tone = "dark",
+  mobileGrid = false,
 }: {
   label: string;
   items: WorkspaceItem[];
   active: string;
   compact?: boolean;
   tone?: keyof typeof ACTIVE_TONES;
+  /** Stack items in two columns on small screens instead of scrolling horizontally. */
+  mobileGrid?: boolean;
 }) {
   return (
     <nav
       aria-label={label}
-      className="admin-scrollbar flex gap-1.5 overflow-x-auto rounded-2xl border border-gray-200/90 bg-white p-1.5 shadow-[0_1px_2px_rgba(16,24,40,0.025)]"
+      className={cn(
+        "admin-scrollbar gap-1.5 rounded-2xl border border-gray-200/90 bg-white p-1.5 shadow-[0_1px_2px_rgba(16,24,40,0.025)]",
+        mobileGrid ? "grid grid-cols-2 sm:flex sm:overflow-x-auto" : "flex overflow-x-auto",
+      )}
     >
       {items.map((item) => {
         const current = item.key === active;
@@ -50,8 +56,8 @@ export function WorkspaceNav({
             href={item.href}
             aria-current={current ? "page" : undefined}
             className={cn(
-              "group flex shrink-0 items-center gap-2.5 rounded-xl outline-none transition focus-visible:ring-4 focus-visible:ring-accent-orange/15",
-              compact ? "min-h-9 px-3 py-2" : "min-h-12 min-w-[150px] flex-1 px-3 py-2.5",
+              "group flex items-center gap-2.5 rounded-xl outline-none transition focus-visible:ring-4 focus-visible:ring-accent-orange/15",
+              compact ? "min-h-9 px-3 py-2" : cn("min-h-12 flex-1 px-3 py-2.5", mobileGrid ? "min-w-0 sm:min-w-[150px] sm:shrink-0" : "min-w-[150px] shrink-0"),
               current ? ACTIVE_TONES[tone] : "text-gray-600 hover:bg-gray-50 hover:text-gray-950",
             )}
           >

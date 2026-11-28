@@ -6,6 +6,7 @@ import {
   verifyPaymentAction,
   addOrderNoteAction,
   deleteOrderNoteAction,
+  deleteOrderAction,
   saveDeliveryMessageAction,
 } from "@/app/(admin)/admin/actions";
 import { ActionForm } from "@/components/action-form";
@@ -89,9 +90,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   const canRefund = hasPermission(admin, "refunds.process");
   const canVerify = hasPermission(admin, "payments.view");
 
-  const allowedStatuses = (TRANSITIONS[order.status] ?? []).filter(
-    (next): next is OrderStatus => next !== "refunded" && next !== "pending_payment",
-  );
+  const allowedStatuses = TRANSITIONS[order.status] ?? [];
 
   const refunded = refunds
     .filter((r) => r.status !== "failed")
@@ -508,9 +507,19 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
         <ShieldCheck className="h-4 w-4 shrink-0" />
         Every status change, note and refund is written to the audit log.
       </div>
-      <Link href="/admin/orders" className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-500 hover:text-accent-orange">
-        <ArrowLeft className="h-4 w-4" /> Orders
-      </Link>
+      <div className="flex items-center justify-between gap-4">
+        <Link href="/admin/orders" className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-500 hover:text-accent-orange">
+          <ArrowLeft className="h-4 w-4" /> Orders
+        </Link>
+        <ActionForm
+          action={deleteOrderAction}
+          submitLabel="Delete order"
+          confirm="Permanently delete this order and its payment records? This cannot be undone."
+          buttonClassName="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50"
+        >
+          <input type="hidden" name="orderId" value={order.id} />
+        </ActionForm>
+      </div>
     </div>
   );
 }

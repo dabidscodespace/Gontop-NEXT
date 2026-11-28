@@ -10,11 +10,11 @@ import { cn } from "@/lib/utils";
 export type ProductFilterValues = {
   q?: string;
   game?: string;
-  variant?: string;
   category?: string;
   status?: string;
   availability?: string;
-  type?: string;
+  featured?: string;
+  discount?: string;
   sort?: string;
   dir?: string;
 };
@@ -24,26 +24,24 @@ type Option = { value: string; label: string };
 export function ProductFilters({
   values,
   games,
-  variants,
   categories,
 }: {
   values: ProductFilterValues;
   games: Option[];
-  variants: Option[];
   categories: Option[];
 }) {
-  const advancedCount = [values.game, values.variant, values.category, values.availability, values.type].filter(Boolean).length;
+  const advancedCount = [values.game, values.category, values.featured, values.discount].filter(Boolean).length;
   const [expanded, setExpanded] = useState(advancedCount > 0);
-  const hasAnyFilter = Boolean(values.q || values.status || advancedCount);
+  const hasAnyFilter = Boolean(values.q || values.status || values.availability || advancedCount);
   const labelFor = (options: Option[], value?: string) => options.find((option) => option.value === value)?.label;
   const activeFilters: Array<{ key: keyof ProductFilterValues; label: string }> = [
     ...(values.q ? [{ key: "q" as const, label: `Search: ${values.q}` }] : []),
     ...(values.game ? [{ key: "game" as const, label: labelFor(games, values.game) ?? "Game" }] : []),
-    ...(values.variant ? [{ key: "variant" as const, label: labelFor(variants, values.variant) ?? "Variant" }] : []),
     ...(values.category ? [{ key: "category" as const, label: labelFor(categories, values.category) ?? "Category" }] : []),
     ...(values.status ? [{ key: "status" as const, label: `Status: ${values.status}` }] : []),
     ...(values.availability ? [{ key: "availability" as const, label: `Sales: ${values.availability}` }] : []),
-    ...(values.type ? [{ key: "type" as const, label: `Type: ${values.type}` }] : []),
+    ...(values.featured ? [{ key: "featured" as const, label: values.featured === "yes" ? "Featured" : "Not featured" }] : []),
+    ...(values.discount ? [{ key: "discount" as const, label: values.discount === "yes" ? "Has discount" : "No discount" }] : []),
   ];
   const clearHref = (key: keyof ProductFilterValues) => {
     const search = new URLSearchParams();
@@ -57,6 +55,9 @@ export function ProductFilters({
   return (
     <form className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.025)]">
       {values.status && <input type="hidden" name="status" value={values.status} />}
+      {values.availability && <input type="hidden" name="availability" value={values.availability} />}
+      {values.sort && <input type="hidden" name="sort" value={values.sort} />}
+      {values.dir && <input type="hidden" name="dir" value={values.dir} />}
       <div className="flex flex-col gap-2 p-2 sm:flex-row">
         <label className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
@@ -110,18 +111,10 @@ export function ProductFilters({
       {expanded && (
         <div className="border-t border-gray-100 bg-gray-50/60 p-4">
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            <FilterField label="Game family">
+            <FilterField label="Game">
               <select name="game" defaultValue={values.game ?? ""} className={selectCls}>
                 <option value="">All games</option>
                 {games.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </FilterField>
-            <FilterField label="Regional variant">
-              <select name="variant" defaultValue={values.variant ?? ""} className={selectCls}>
-                <option value="">All regional variants</option>
-                {variants.map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
               </select>
@@ -134,45 +127,26 @@ export function ProductFilters({
                 ))}
               </select>
             </FilterField>
-            <FilterField label="Sales availability">
-              <select name="availability" defaultValue={values.availability ?? ""} className={selectCls}>
-                <option value="">Any availability</option>
-                <option value="available">Available</option>
-                <option value="unavailable">Unavailable</option>
-                <option value="disabled">Disabled</option>
+            <FilterField label="Featured">
+              <select name="featured" defaultValue={values.featured ?? ""} className={selectCls}>
+                <option value="">Any</option>
+                <option value="yes">Featured</option>
+                <option value="no">Not featured</option>
               </select>
             </FilterField>
-            <FilterField label="Product type">
-              <select name="type" defaultValue={values.type ?? ""} className={selectCls}>
-                <option value="">Any type</option>
-                <option value="simple">Simple</option>
-                <option value="variable">Variable</option>
+            <FilterField label="Discount">
+              <select name="discount" defaultValue={values.discount ?? ""} className={selectCls}>
+                <option value="">Any</option>
+                <option value="yes">Has a compare-at price</option>
+                <option value="no">No compare-at price</option>
               </select>
             </FilterField>
-            <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-2">
-              <FilterField label="Sort by">
-                <select name="sort" defaultValue={values.sort ?? "sort"} className={selectCls}>
-                  <option value="sort">Display order</option>
-                  <option value="updated">Last updated</option>
-                  <option value="name">Product name</option>
-                  <option value="game">Game</option>
-                  <option value="packages">Packages</option>
-                  <option value="price">Price</option>
-                </select>
-              </FilterField>
-              <FilterField label="Direction">
-                <select name="dir" defaultValue={values.dir ?? "asc"} className={selectCls}>
-                  <option value="asc">Ascending</option>
-                  <option value="desc">Descending</option>
-                </select>
-              </FilterField>
-            </div>
           </div>
           <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-gray-500">
             <p>Filters combine together. Search also checks package names and SKUs.</p>
             {advancedCount > 0 && (
               <Link href={values.status ? `/admin/products?status=${values.status}` : "/admin/products"} className="shrink-0 font-bold text-accent-orange hover:underline">
-                Clear advanced filters
+                Clear filters
               </Link>
             )}
           </div>

@@ -9,7 +9,12 @@ import type { FormState } from "@/lib/action-types";
 import { friendlyError } from "@/lib/api";
 import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/money";
-import { getSettings, saveSettings } from "@/lib/settings";
+import { getSettings, saveSettings, type StoreSettings } from "@/lib/settings";
+import { gameVerificationConfigSchema } from "@/lib/game-verification";
+import {
+  saveGameVerificationConfig,
+  testGameVerification,
+} from "@/lib/services/game-verification";
 import { previewImport, importProducts } from "@/lib/csv";
 import {
   importCustomers,
@@ -38,30 +43,36 @@ import {
 import {
   deleteBanner,
   deleteCategory,
-  deleteGame,
   deleteProduct,
   deleteVariation,
   saveAdminUser,
   saveBanner,
+  saveCategoryPopularOrder,
   saveCategory,
-  saveGame,
   saveProduct,
   saveVariation,
   deleteAdminUser,
   deleteTopupMethod,
   saveTopupMethod,
+  setTopupMethodProducts,
   bulkCreateVariations,
   bulkUpdateProducts,
   bulkUpdateVariations,
   duplicateVariation,
+  saveVariationOrder,
   applyProductLifecycle,
   bulkAssignProductCategory,
   duplicateProductAsDraft,
   applyVariationLifecycle,
+  saveGame,
 } from "@/lib/services/admin-catalog";
 import { adminAdjustWallet } from "@/lib/services/wallet";
-import { refundOrder, resolvePendingGatewayRefund } from "@/lib/services/refunds";
 import {
+  refundOrder,
+  resolvePendingGatewayRefund,
+} from "@/lib/services/refunds";
+import {
+  deleteOrderAdmin,
   deleteOrderNote,
   saveDeliveryMessage,
   updateOrderStatus,
@@ -114,77 +125,38 @@ function parseCategoryPlacements(formData: FormData) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Games                                                              */
-/* ------------------------------------------------------------------ */
-
-export async function saveGameAction(_state: FormState, formData: FormData): Promise<FormState> {
-  return safe(async () => {
-    const admin = await requireAdmin("categories.manage");
-    const name = String(formData.get("name") ?? "");
-    const input = gameSchema.parse({
-      name,
-      slug: String(formData.get("slug") ?? "") || slugify(name),
-      image: String(formData.get("image") ?? ""),
-      icon: String(formData.get("icon") ?? ""),
-      description: String(formData.get("description") ?? ""),
-      instructions: String(formData.get("instructions") ?? ""),
-      parentId: String(formData.get("parentId") ?? ""),
-      region: String(formData.get("region") ?? ""),
-      sortOrder: formData.get("sortOrder") ?? 0,
-      isActive: bool(formData, "isActive"),
-    });
-
-    const id = optionalId(formData);
-    const game = await saveGame(input, id);
-    await audit(admin.id, id ? "game.update" : "game.create", "game", game.id, { name: game.name });
-    revalidatePath("/admin/games");
-    revalidatePath("/admin/categories");
-    revalidatePath("/");
-    updateTag("storefront");
-    return { ok: true, message: id ? "Game updated." : "Game created." };
-  });
-}
-
-export async function deleteGameAction(_state: FormState, formData: FormData): Promise<FormState> {
-  return safe(async () => {
-    const admin = await requireAdmin("categories.manage");
-    const id = idSchema.parse(formData.get("id"));
-    await deleteGame(id);
-    await audit(admin.id, "game.delete", "game", id);
-    revalidatePath("/admin/games");
-    revalidatePath("/admin/categories");
-    revalidatePath("/");
-    updateTag("storefront");
-    return { ok: true, message: "Game deleted." };
-  });
-}
-
-/* ------------------------------------------------------------------ */
 /* Categories                                                         */
 /* ------------------------------------------------------------------ */
 
-export async function saveCategoryAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function saveCategoryAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("categories.manage");
     const name = String(formData.get("name") ?? "");
     const input = categorySchema.parse({
       name,
-      slug: String(formData.get("slug") ?? "") || slugify(name),
       image: String(formData.get("image") ?? ""),
+      subtitle: String(formData.get("subtitle") ?? ""),
       sortOrder: formData.get("sortOrder") ?? 0,
       isActive: bool(formData, "isActive"),
       showOnHome: bool(formData, "showOnHome"),
-      gameLimit: formData.get("gameLimit") ?? 0,
-      layout: String(formData.get("layout") ?? "") === "products" ? "products" : "parent_games",
-      gameIds: formData.getAll("gameIds").map((value) => Number(value)),
+      showInPopular: bool(formData, "showInPopular"),
       productIds: formData.getAll("productIds").map((value) => Number(value)),
     });
 
     const id = optionalId(formData);
     const category = await saveCategory(input, id);
-    await audit(admin.id, id ? "category.update" : "category.create", "category", category.id, {
-      name: input.name,
-    });
+    await audit(
+      admin.id,
+      id ? "category.update" : "category.create",
+      "category",
+      category.id,
+      {
+        name: input.name,
+      },
+    );
     revalidatePath("/admin/categories");
     revalidatePath("/");
     updateTag("storefront");
@@ -196,7 +168,10 @@ export async function saveCategoryAction(_state: FormState, formData: FormData):
   });
 }
 
-export async function deleteCategoryAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function deleteCategoryAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("categories.manage");
     const id = idSchema.parse(formData.get("id"));
@@ -208,6 +183,30 @@ export async function deleteCategoryAction(_state: FormState, formData: FormData
     return { ok: true, message: "Category deleted." };
   });
 }
+
+/* ------------------------------------------------------------------ */
+
+export async function reorderPopularCategoriesAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  return safe(async () => {
+    const admin = await requireAdmin("categories.manage");
+    const ids = z
+      .array(idSchema)
+      .parse(JSON.parse(String(formData.get("order") ?? "[]")));
+    await saveCategoryPopularOrder(ids);
+    await audit(admin.id, "category.popular_reorder", "category", "popular", {
+      order: ids,
+    });
+    revalidatePath("/admin/categories");
+    revalidatePath("/");
+    updateTag("storefront");
+    return { ok: true, message: "Popular Games order updated." };
+  });
+}
+
+/* ------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------ */
 /* Products                                                           */
@@ -241,11 +240,17 @@ function parseFields(raw: string | null) {
       )
       .parse(parsed);
   } catch {
-    throw new AppError("Player fields are not valid. Please check the form.", 422);
+    throw new AppError(
+      "Player fields are not valid. Please check the form.",
+      422,
+    );
   }
 }
 
-export async function saveProductAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function saveProductAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("products.manage");
     const name = String(formData.get("name") ?? "");
@@ -257,24 +262,35 @@ export async function saveProductAction(_state: FormState, formData: FormData): 
       description: String(formData.get("description") ?? ""),
       shortDescription: String(formData.get("shortDescription") ?? ""),
       image: String(formData.get("image") ?? ""),
+      bannerImage: String(formData.get("bannerImage") ?? ""),
+      badgeStaticIcon: String(formData.get("badgeStaticIcon") ?? ""),
+      badgeStaticLabel: String(formData.get("badgeStaticLabel") ?? ""),
+      badgeDeliveryIcon: String(formData.get("badgeDeliveryIcon") ?? ""),
+      badgeDeliveryLabel: String(formData.get("badgeDeliveryLabel") ?? ""),
+      badgeRegionIcon: String(formData.get("badgeRegionIcon") ?? ""),
+      badgeRegionName: String(formData.get("badgeRegionName") ?? ""),
       isActive: bool(formData, "isActive"),
       isFeatured: bool(formData, "isFeatured"),
       status: optionalString(formData, "status"),
       productType: optionalString(formData, "productType"),
       sortOrder: formData.get("sortOrder") ?? 0,
-      fields: parseFields(formData.get("fields") as string | null),
       instructions: String(formData.get("instructions") ?? ""),
       topupMethodId: nullableId(formData, "topupMethodId"),
-      fulfillmentNotes: String(formData.get("fulfillmentNotes") ?? ""),
       categories: parseCategoryPlacements(formData),
     });
 
     const id = optionalId(formData);
     const product = await saveProduct(input, id);
-    await audit(admin.id, id ? "product.update" : "product.create", "product", product.id, {
-      name: input.name,
-      status: input.status ?? null,
-    });
+    await audit(
+      admin.id,
+      id ? "product.update" : "product.create",
+      "product",
+      product.id,
+      {
+        name: input.name,
+        status: input.status ?? null,
+      },
+    );
     revalidatePath("/admin/products");
     revalidatePath(`/admin/products/${product.id}`);
     revalidatePath("/");
@@ -282,14 +298,19 @@ export async function saveProductAction(_state: FormState, formData: FormData): 
     revalidatePath(`/product/${input.slug}`);
     return {
       ok: true,
-      message: id ? "Product updated." : "Product created. Opening package setup…",
+      message: id
+        ? "Product updated."
+        : "Product created. Opening package setup…",
       redirectTo: id ? undefined : `/admin/products/${product.id}?tab=packages`,
     };
   });
 }
 
 /** Summarises a bulk result, naming up to three skipped records and their reasons. */
-function bulkMessage(result: { updated: number; skipped: Array<{ id: number; reason: string }> }) {
+function bulkMessage(result: {
+  updated: number;
+  skipped: Array<{ id: number; reason: string }>;
+}) {
   const skippedNote = result.skipped.length
     ? ` ${result.skipped.length} skipped: ${result.skipped
         .slice(0, 3)
@@ -299,17 +320,26 @@ function bulkMessage(result: { updated: number; skipped: Array<{ id: number; rea
   return `${result.updated} updated.${skippedNote}`;
 }
 
-export async function duplicateProductAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function duplicateProductAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("products.manage");
     const id = idSchema.parse(formData.get("id"));
     const copy = await duplicateProductAsDraft(id, admin.id);
     revalidatePath("/admin/products");
-    return { ok: true, message: `Created draft "${copy.name}" (#${copy.id}). Review it before publishing.` };
+    return {
+      ok: true,
+      message: `Created draft "${copy.name}" (#${copy.id}). Review it before publishing.`,
+    };
   });
 }
 
-export async function bulkUpdateProductsAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function bulkUpdateProductsAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("products.manage");
     const action = String(formData.get("action") ?? "");
@@ -319,11 +349,20 @@ export async function bulkUpdateProductsAction(_state: FormState, formData: Form
         categoryId: formData.get("categoryId"),
         ids: [...new Set(formData.getAll("ids").map(Number))],
       });
-      const categoryResult = await bulkAssignProductCategory(categoryInput, admin.id);
-      await audit(admin.id, `product.bulk_category_${categoryInput.mode}`, "product", undefined, {
-        count: categoryResult.updated,
-        skipped: categoryResult.skipped.length,
-      });
+      const categoryResult = await bulkAssignProductCategory(
+        categoryInput,
+        admin.id,
+      );
+      await audit(
+        admin.id,
+        `product.bulk_category_${categoryInput.mode}`,
+        "product",
+        undefined,
+        {
+          count: categoryResult.updated,
+          skipped: categoryResult.skipped.length,
+        },
+      );
       revalidatePath("/admin/products");
       return { ok: true, message: bulkMessage(categoryResult) };
     }
@@ -332,10 +371,16 @@ export async function bulkUpdateProductsAction(_state: FormState, formData: Form
       ids: [...new Set(formData.getAll("ids").map(Number))],
     });
     const result = await bulkUpdateProducts(input, admin.id);
-    await audit(admin.id, `product.bulk_${input.action}`, "product", undefined, {
-      count: result.updated,
-      skipped: result.skipped.length,
-    });
+    await audit(
+      admin.id,
+      `product.bulk_${input.action}`,
+      "product",
+      undefined,
+      {
+        count: result.updated,
+        skipped: result.skipped.length,
+      },
+    );
     revalidatePath("/admin/products");
     revalidatePath("/");
     updateTag("storefront");
@@ -343,7 +388,10 @@ export async function bulkUpdateProductsAction(_state: FormState, formData: Form
   });
 }
 
-export async function bulkUpdateVariationsAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function bulkUpdateVariationsAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("products.manage");
     const input = bulkVariationActionSchema.parse({
@@ -354,10 +402,16 @@ export async function bulkUpdateVariationsAction(_state: FormState, formData: Fo
       direction: optionalString(formData, "direction"),
     });
     const result = await bulkUpdateVariations(input, admin.id);
-    await audit(admin.id, `variation.bulk_${input.action}`, "product", input.productId, {
-      count: result.updated,
-      skipped: result.skipped.length,
-    });
+    await audit(
+      admin.id,
+      `variation.bulk_${input.action}`,
+      "product",
+      input.productId,
+      {
+        count: result.updated,
+        skipped: result.skipped.length,
+      },
+    );
     revalidatePath(`/admin/products/${input.productId}`);
     revalidatePath("/");
     updateTag("storefront");
@@ -371,7 +425,10 @@ export async function bulkUpdateVariationsAction(_state: FormState, formData: Fo
   });
 }
 
-export async function bulkCreateVariationsAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function bulkCreateVariationsAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("products.manage");
     const input = variationBulkCreateSchema.parse({
@@ -379,49 +436,123 @@ export async function bulkCreateVariationsAction(_state: FormState, formData: Fo
       lines: String(formData.get("lines") ?? ""),
     });
     const result = await bulkCreateVariations(input);
-    await audit(admin.id, "variation.bulk_create", "product", input.productId, { count: result.created });
+    await audit(admin.id, "variation.bulk_create", "product", input.productId, {
+      count: result.created,
+    });
     revalidatePath(`/admin/products/${input.productId}`);
-    return { ok: true, message: `${result.created} packages added as drafts. Review and publish them.` };
+    return {
+      ok: true,
+      message: `${result.created} packages added as drafts. Review and publish them.`,
+    };
   });
 }
 
-export async function duplicateVariationAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function reorderVariationsAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  return safe(async () => {
+    const admin = await requireAdmin("products.manage");
+    const productId = idSchema.parse(formData.get("productId"));
+    const ids = z
+      .array(idSchema)
+      .parse(JSON.parse(String(formData.get("order") ?? "[]")));
+    await saveVariationOrder(productId, ids);
+    await audit(admin.id, "variation.reorder", "product", productId, {
+      order: ids,
+    });
+    revalidatePath(`/admin/products/${productId}`);
+    revalidatePath("/");
+    updateTag("storefront");
+    return { ok: true, message: "Package order updated." };
+  });
+}
+
+export async function duplicateVariationAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("products.manage");
     const id = idSchema.parse(formData.get("id"));
     const productId = idSchema.parse(formData.get("productId"));
     await duplicateVariation(id);
-    await audit(admin.id, "variation.duplicate", "variation", id, { productId });
+    await audit(admin.id, "variation.duplicate", "variation", id, {
+      productId,
+    });
     revalidatePath(`/admin/products/${productId}`);
     return { ok: true, message: "Package duplicated as a draft." };
   });
 }
 
-export async function productLifecycleAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function productLifecycleAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("products.manage");
-    const input = lifecycleActionSchema.parse({ id: formData.get("id"), op: formData.get("op") });
+    const input = lifecycleActionSchema.parse({
+      id: formData.get("id"),
+      op: formData.get("op"),
+    });
     await applyProductLifecycle(input.id, input.op, admin.id);
     revalidatePath("/admin/products");
     revalidatePath("/");
     updateTag("storefront");
-    return { ok: true, message: `Product ${input.op.replace("_", " ")} applied.` };
+    return {
+      ok: true,
+      message: `Product ${input.op.replace("_", " ")} applied.`,
+    };
   });
 }
 
-export async function variationLifecycleAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function variationLifecycleAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("products.manage");
-    const input = lifecycleActionSchema.parse({ id: formData.get("id"), op: formData.get("op") });
+    const input = lifecycleActionSchema.parse({
+      id: formData.get("id"),
+      op: formData.get("op"),
+    });
     await applyVariationLifecycle(input.id, input.op, admin.id);
     revalidatePath("/admin/products");
     revalidatePath("/");
     updateTag("storefront");
-    return { ok: true, message: `Package ${input.op.replace("_", " ")} applied.` };
+    return {
+      ok: true,
+      message: `Package ${input.op.replace("_", " ")} applied.`,
+    };
   });
 }
 
-export async function deleteProductAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function createGameAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  return safe(async () => {
+    const admin = await requireAdmin("products.manage");
+    const input = gameSchema.parse({
+      name: formData.get("name"),
+      slug: formData.get("slug"),
+      parentId: "",
+      region: "",
+      sortOrder: 0,
+      isActive: true,
+    });
+    const game = await saveGame(input);
+    await audit(admin.id, "game.create", "game", game.id, input);
+    revalidatePath("/admin/products");
+    revalidatePath("/admin/game-verification");
+    return { ok: true, message: `Game "${game.name}" created.` };
+  });
+}
+
+export async function deleteProductAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("products.manage");
     const id = idSchema.parse(formData.get("id"));
@@ -434,14 +565,15 @@ export async function deleteProductAction(_state: FormState, formData: FormData)
   });
 }
 
-export async function saveVariationAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function saveVariationAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("products.manage");
     const input = variationSchema.parse({
       productId: formData.get("productId"),
       topupMethodId: nullableId(formData, "topupMethodId"),
-      // Only an explicit override replaces the product's customer fields.
-      fields: bool(formData, "overrideFields") ? parseFields(formData.get("fields") as string | null) : null,
       name: String(formData.get("name") ?? ""),
       sku: String(formData.get("sku") ?? ""),
       description: String(formData.get("description") ?? ""),
@@ -458,15 +590,24 @@ export async function saveVariationAction(_state: FormState, formData: FormData)
           : formData.get("stockQuantity"),
       sortOrder: formData.get("sortOrder") ?? 0,
       isActive: bool(formData, "isActive"),
+      infoEnabled: bool(formData, "infoEnabled"),
+      infoText: String(formData.get("infoText") ?? ""),
+      bannerText: String(formData.get("bannerText") ?? ""),
     });
 
     const id = optionalId(formData);
     const variation = await saveVariation(input, id);
-    await audit(admin.id, id ? "variation.update" : "variation.create", "variation", variation.id, {
-      productId: input.productId,
-      price: input.price,
-      status: input.status ?? null,
-    });
+    await audit(
+      admin.id,
+      id ? "variation.update" : "variation.create",
+      "variation",
+      variation.id,
+      {
+        productId: input.productId,
+        price: input.price,
+        status: input.status ?? null,
+      },
+    );
     revalidatePath(`/admin/products/${input.productId}`);
     revalidatePath("/");
     updateTag("storefront");
@@ -495,7 +636,10 @@ export async function deleteVariationAction(
 /* Banners                                                            */
 /* ------------------------------------------------------------------ */
 
-export async function saveBannerAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function saveBannerAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("banners.manage");
     const input = bannerSchema.parse({
@@ -508,7 +652,12 @@ export async function saveBannerAction(_state: FormState, formData: FormData): P
     });
     const id = optionalId(formData);
     const banner = await saveBanner(input, id);
-    await audit(admin.id, id ? "banner.update" : "banner.create", "banner", banner.id);
+    await audit(
+      admin.id,
+      id ? "banner.update" : "banner.create",
+      "banner",
+      banner.id,
+    );
     revalidatePath("/admin/banners");
     revalidatePath("/");
     updateTag("storefront");
@@ -516,7 +665,10 @@ export async function saveBannerAction(_state: FormState, formData: FormData): P
   });
 }
 
-export async function deleteBannerAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function deleteBannerAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("banners.manage");
     const id = idSchema.parse(formData.get("id"));
@@ -532,6 +684,22 @@ export async function deleteBannerAction(_state: FormState, formData: FormData):
 /* ------------------------------------------------------------------ */
 /* Orders / payments / wallets                                        */
 /* ------------------------------------------------------------------ */
+
+export async function deleteOrderAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  return safe(async () => {
+    const admin = await requireAdmin("orders.update_status");
+    const orderId = idSchema.parse(formData.get("orderId"));
+    await deleteOrderAdmin(orderId, admin.id);
+    await audit(admin.id, "order.delete", "order", orderId);
+    revalidatePath("/admin/orders");
+    revalidatePath("/admin/products");
+    revalidatePath("/");
+    return { ok: true, message: "Order deleted." };
+  });
+}
 
 export async function updateOrderStatusAction(
   _state: FormState,
@@ -549,11 +717,16 @@ export async function updateOrderStatusAction(
       customerVisible: formData.get("customerVisible") === "1",
       adminId: admin.id,
     });
-    await audit(admin.id, "order.status", "order", input.orderId, { status: input.status });
+    await audit(admin.id, "order.status", "order", input.orderId, {
+      status: input.status,
+    });
     revalidatePath(`/admin/orders/${input.orderId}`);
     revalidatePath("/admin/orders");
     revalidatePath("/admin");
-    return { ok: true, message: `Order moved to ${input.status.replace(/_/g, " ")}.` };
+    return {
+      ok: true,
+      message: `Order moved to ${input.status.replace(/_/g, " ")}.`,
+    };
   });
 }
 
@@ -564,16 +737,25 @@ export async function bulkUpdateOrderStatusAction(
   return safe(async () => {
     const admin = await requireAdmin("orders.update_status");
     const status = statusSchema.shape.status.parse(formData.get("status"));
-    const ids = [...new Set(formData.getAll("orderIds").map((value) => idSchema.parse(value)))];
-    if (ids.length === 0) return { ok: false, error: "Select at least one order." };
-    if (ids.length > 200) return { ok: false, error: "Update up to 200 orders at a time." };
+    const ids = [
+      ...new Set(
+        formData.getAll("orderIds").map((value) => idSchema.parse(value)),
+      ),
+    ];
+    if (ids.length === 0)
+      return { ok: false, error: "Select at least one order." };
+    if (ids.length > 200)
+      return { ok: false, error: "Update up to 200 orders at a time." };
 
     let updated = 0;
     const skipped: string[] = [];
     for (const orderId of ids) {
       try {
         await updateOrderStatus({ orderId, status, adminId: admin.id });
-        await audit(admin.id, "order.status", "order", orderId, { status, bulk: true });
+        await audit(admin.id, "order.status", "order", orderId, {
+          status,
+          bulk: true,
+        });
         updated++;
       } catch (error) {
         skipped.push(`#${orderId}: ${friendlyError(error)}`);
@@ -582,15 +764,22 @@ export async function bulkUpdateOrderStatusAction(
 
     revalidatePath("/admin/orders");
     revalidatePath("/admin");
-    if (updated === 0) return { ok: false, error: skipped.slice(0, 3).join(" ") };
+    if (updated === 0)
+      return { ok: false, error: skipped.slice(0, 3).join(" ") };
     const note = skipped.length
       ? ` ${skipped.length} skipped (${skipped.slice(0, 3).join("; ")}${skipped.length > 3 ? "…" : ""}).`
       : "";
-    return { ok: true, message: `${updated} order(s) moved to ${status.replace(/_/g, " ")}.${note}` };
+    return {
+      ok: true,
+      message: `${updated} order(s) moved to ${status.replace(/_/g, " ")}.${note}`,
+    };
   });
 }
 
-export async function addOrderNoteAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function addOrderNoteAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("orders.view");
     const orderId = idSchema.parse(formData.get("orderId"));
@@ -600,15 +789,25 @@ export async function addOrderNoteAction(_state: FormState, formData: FormData):
 
     const db = await getDb();
     const customerVisible = formData.get("customerVisible") === "1";
-    await db.insert(orderNotes).values({ orderId, adminId: admin.id, content, customerVisible });
+    await db
+      .insert(orderNotes)
+      .values({ orderId, adminId: admin.id, content, customerVisible });
     await audit(admin.id, "order.note", "order", orderId);
     revalidatePath(`/admin/orders/${orderId}`);
     revalidatePath("/admin/orders");
-    return { ok: true, message: customerVisible ? "Message sent to the customer." : "Internal note added." };
+    return {
+      ok: true,
+      message: customerVisible
+        ? "Message sent to the customer."
+        : "Internal note added.",
+    };
   });
 }
 
-export async function deleteOrderNoteAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function deleteOrderNoteAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("orders.view");
     const orderId = idSchema.parse(formData.get("orderId"));
@@ -620,12 +819,16 @@ export async function deleteOrderNoteAction(_state: FormState, formData: FormDat
   });
 }
 
-export async function saveDeliveryMessageAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function saveDeliveryMessageAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("orders.update_status");
     const orderId = idSchema.parse(formData.get("orderId"));
     const message = String(formData.get("deliveryMessage") ?? "").trim();
-    if (message.length > 2000) throw new AppError("Delivery message is too long.", 422);
+    if (message.length > 2000)
+      throw new AppError("Delivery message is too long.", 422);
     await saveDeliveryMessage(orderId, message);
     await audit(admin.id, "order.delivery_message", "order", orderId);
     revalidatePath(`/admin/orders/${orderId}`);
@@ -642,14 +845,22 @@ export async function verifyPaymentAction(
     const invoiceId = String(formData.get("invoiceId") ?? "").trim();
     if (!invoiceId) throw new AppError("Invoice id is required.", 422);
     const result = await verifyInvoice(invoiceId, { isAdmin: true });
-    await audit(admin.id, "payment.verify", "payment", invoiceId, { status: result.status });
+    await audit(admin.id, "payment.verify", "payment", invoiceId, {
+      status: result.status,
+    });
     revalidatePath("/admin/payments");
     revalidatePath("/admin/orders");
-    return { ok: true, message: `Gateway status: ${result.status.replace(/_/g, " ")}.` };
+    return {
+      ok: true,
+      message: `Gateway status: ${result.status.replace(/_/g, " ")}.`,
+    };
   });
 }
 
-export async function refundAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function refundAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("refunds.process");
     const input = refundSchema.parse({
@@ -672,12 +883,16 @@ export async function refundAction(_state: FormState, formData: FormData): Promi
     revalidatePath("/admin/wallets");
     return {
       ok: true,
-      message: `Refund recorded. ${result.fullyRefunded ? "Order marked refunded." : ""}`.trim(),
+      message:
+        `Refund recorded. ${result.fullyRefunded ? "Order marked refunded." : ""}`.trim(),
     };
   });
 }
 
-export async function resolvePendingRefundAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function resolvePendingRefundAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("refunds.process");
     const input = pendingRefundSchema.parse({
@@ -685,11 +900,20 @@ export async function resolvePendingRefundAction(_state: FormState, formData: Fo
       outcome: formData.get("outcome"),
       gatewayReference: String(formData.get("gatewayReference") ?? ""),
     });
-    const result = await resolvePendingGatewayRefund({ ...input, adminId: admin.id });
-    await audit(admin.id, `refund.resolve_${input.outcome}`, "refund", input.refundId, {
-      gatewayReference: input.gatewayReference || null,
-      fullyRefunded: result.fullyRefunded,
+    const result = await resolvePendingGatewayRefund({
+      ...input,
+      adminId: admin.id,
     });
+    await audit(
+      admin.id,
+      `refund.resolve_${input.outcome}`,
+      "refund",
+      input.refundId,
+      {
+        gatewayReference: input.gatewayReference || null,
+        fullyRefunded: result.fullyRefunded,
+      },
+    );
     revalidatePath("/admin/orders");
     revalidatePath("/admin/wallets");
     return {
@@ -702,21 +926,39 @@ export async function resolvePendingRefundAction(_state: FormState, formData: Fo
   });
 }
 
-export async function adjustWalletAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function adjustWalletAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("wallet.manage");
     const userId = String(formData.get("userId") ?? "");
     if (!userId) throw new AppError("Customer is required.", 422);
 
-    const amount = z.coerce.number().positive("Enter an amount.").parse(formData.get("amount"));
+    const amount = z.coerce
+      .number()
+      .positive("Enter an amount.")
+      .parse(formData.get("amount"));
     const credit = String(formData.get("direction") ?? "credit") === "credit";
     const reason = String(formData.get("reason") ?? "");
 
-    const result = await adminAdjustWallet({ userId, amount, credit, reason, adminId: admin.id });
-    await audit(admin.id, credit ? "wallet.credit" : "wallet.debit", "user", userId, {
+    const result = await adminAdjustWallet({
+      userId,
       amount,
+      credit,
       reason,
+      adminId: admin.id,
     });
+    await audit(
+      admin.id,
+      credit ? "wallet.credit" : "wallet.debit",
+      "user",
+      userId,
+      {
+        amount,
+        reason,
+      },
+    );
     revalidatePath("/admin/wallets");
     revalidatePath(`/admin/customers/${userId}`);
     return {
@@ -740,19 +982,45 @@ export async function saveSettingsAction(
 
     const next = {
       ...current,
-      storeName: String(formData.get("storeName") ?? current.storeName).slice(0, 80),
-      supportUrl: String(formData.get("supportUrl") ?? current.supportUrl).slice(0, 300),
-      minOrderAmount: Math.max(0, Number(formData.get("minOrderAmount") ?? current.minOrderAmount)),
-      minDepositAmount: Math.max(1, Number(formData.get("minDepositAmount") ?? current.minDepositAmount)),
-      maxDepositAmount: Math.max(1, Number(formData.get("maxDepositAmount") ?? current.maxDepositAmount)),
+      storeName: String(formData.get("storeName") ?? current.storeName).slice(
+        0,
+        80,
+      ),
+      supportUrl: String(
+        formData.get("supportUrl") ?? current.supportUrl,
+      ).slice(0, 300),
+      minOrderAmount: Math.max(
+        0,
+        Number(formData.get("minOrderAmount") ?? current.minOrderAmount),
+      ),
+      minDepositAmount: Math.max(
+        1,
+        Number(formData.get("minDepositAmount") ?? current.minDepositAmount),
+      ),
+      maxDepositAmount: Math.max(
+        1,
+        Number(formData.get("maxDepositAmount") ?? current.maxDepositAmount),
+      ),
       walletPaymentsEnabled: bool(formData, "walletPaymentsEnabled"),
       walletDepositsEnabled: bool(formData, "walletDepositsEnabled"),
-      maintenanceMode: bool(formData, "maintenanceMode"),
-      orderPollingSeconds: Math.min(30, Math.max(3, Number(formData.get("orderPollingSeconds") ?? 4))),
+      maintenanceMode: formData.get("storefrontMode") !== "live",
+      maintenanceKind: (formData.get("storefrontMode") === "coming_soon"
+        ? "coming_soon"
+        : "maintenance") as StoreSettings["maintenanceKind"],
+      maintenanceMessage: String(
+        formData.get("maintenanceMessage") ?? current.maintenanceMessage,
+      ).slice(0, 300),
+      orderPollingSeconds: Math.min(
+        30,
+        Math.max(3, Number(formData.get("orderPollingSeconds") ?? 4)),
+      ),
     };
 
     if (next.maxDepositAmount < next.minDepositAmount) {
-      throw new AppError("Maximum deposit must be greater than the minimum.", 422);
+      throw new AppError(
+        "Maximum deposit must be greater than the minimum.",
+        422,
+      );
     }
 
     await saveSettings(next);
@@ -764,11 +1032,74 @@ export async function saveSettingsAction(
   });
 }
 
+export async function saveGameVerificationAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  return safe(async () => {
+    const admin = await requireAdmin("settings.manage");
+
+    let raw: unknown;
+    try {
+      raw = JSON.parse(String(formData.get("config") ?? ""));
+    } catch {
+      throw new AppError(
+        "Verification settings could not be read. Reload the page and try again.",
+        422,
+      );
+    }
+
+    const parsed = gameVerificationConfigSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new AppError(
+        parsed.error.issues[0]?.message ?? "Check the verification settings.",
+        422,
+      );
+    }
+
+    await saveGameVerificationConfig(parsed.data);
+    await audit(
+      admin.id,
+      "game_verification.update",
+      "settings",
+      "game_verification",
+      parsed.data,
+    );
+    revalidatePath("/admin/game-verification");
+    return { ok: true, message: "Game verification saved." };
+  });
+}
+
+export async function testGameVerificationAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  return safe(async () => {
+    await requireAdmin("settings.manage");
+    const gameId = Number(formData.get("gameId"));
+    if (!Number.isInteger(gameId) || gameId <= 0)
+      throw new AppError("Choose a game to test.", 422);
+
+    const account = await testGameVerification(
+      gameId,
+      String(formData.get("uid") ?? ""),
+      String(formData.get("server") ?? ""),
+    );
+    return {
+      ok: true,
+      message: `Verified: ${account.username} (${account.region})`,
+    };
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* Staff                                                              */
 /* ------------------------------------------------------------------ */
 
-export async function saveAdminAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function saveAdminAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const actor = await requireAdmin("staff.manage");
     const id = String(formData.get("id") ?? "").trim();
@@ -784,7 +1115,9 @@ export async function saveAdminAction(_state: FormState, formData: FormData): Pr
         isActive: bool(formData, "isActive"),
       });
       const created = await saveAdminUser(input);
-      await audit(actor.id, "admin.create", "admin", created.id, { role: created.role });
+      await audit(actor.id, "admin.create", "admin", created.id, {
+        role: created.role,
+      });
       revalidatePath("/admin/admins");
       return { ok: true, message: "Moderator created." };
     }
@@ -816,12 +1149,16 @@ export async function saveAdminAction(_state: FormState, formData: FormData): Pr
   });
 }
 
-export async function deleteAdminAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function deleteAdminAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const actor = await requireAdmin("staff.manage");
     const id = String(formData.get("id") ?? "");
     if (!id) throw new AppError("Admin is required.", 422);
-    if (id === actor.id) throw new AppError("You cannot delete your own account.", 409);
+    if (id === actor.id)
+      throw new AppError("You cannot delete your own account.", 409);
 
     await deleteAdminUser(id);
     await audit(actor.id, "admin.delete", "admin", id);
@@ -834,7 +1171,10 @@ export async function deleteAdminAction(_state: FormState, formData: FormData): 
 /* CSV                                                                */
 /* ------------------------------------------------------------------ */
 
-export async function importCsvAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function importCsvAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("csv.manage");
     const mode = String(formData.get("mode") ?? "preview");
@@ -843,7 +1183,8 @@ export async function importCsvAction(_state: FormState, formData: FormData): Pr
 
     let text = pasted;
     if (file instanceof File && file.size > 0) {
-      if (file.size > 8 * 1024 * 1024) throw new AppError("CSV must be smaller than 8 MB.", 422);
+      if (file.size > 8 * 1024 * 1024)
+        throw new AppError("CSV must be smaller than 8 MB.", 422);
       text = await file.text();
     }
     if (!text.trim()) throw new AppError("Upload or paste a CSV file.", 422);
@@ -888,7 +1229,8 @@ async function readMigrationCsv(formData: FormData) {
   const pasted = String(formData.get("csv") ?? "");
   let text = pasted;
   if (file instanceof File && file.size > 0) {
-    if (file.size > 8 * 1024 * 1024) throw new AppError("CSV must be smaller than 8 MB.", 422);
+    if (file.size > 8 * 1024 * 1024)
+      throw new AppError("CSV must be smaller than 8 MB.", 422);
     text = await file.text();
   }
   if (!text.trim()) throw new AppError("Upload or paste a CSV file.", 422);
@@ -933,7 +1275,9 @@ export async function importCustomersAction(
       skipped: result.skipped,
       warnings: result.warnings,
       message: `Imported ${result.imported} customer(s). Skipped ${result.skipped} existing customer(s).`,
-      error: result.errors.length ? `${result.errors.length} row(s) could not be imported.` : undefined,
+      error: result.errors.length
+        ? `${result.errors.length} row(s) could not be imported.`
+        : undefined,
     };
   });
 }
@@ -981,7 +1325,9 @@ export async function importOrdersAction(
       skipped: result.skipped,
       warnings: result.warnings,
       message: `Imported ${result.imported} order(s). Skipped ${result.skipped} existing order(s). Created ${result.customersCreated} customer(s).`,
-      error: result.errors.length ? `${result.errors.length} order(s) failed to import.` : undefined,
+      error: result.errors.length
+        ? `${result.errors.length} order(s) failed to import.`
+        : undefined,
     };
   });
 }
@@ -999,15 +1345,24 @@ export async function toggleCustomerAction(
     const userId = String(formData.get("userId") ?? "");
     if (!userId) throw new AppError("Customer is required.", 422);
     const db = await getDb();
-    const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    const rows = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
     if (!rows[0]) throw new AppError("Customer not found.", 404);
     await db
       .update(users)
       .set({ isActive: !rows[0].isActive, updatedAt: new Date() })
       .where(eq(users.id, userId));
-    await audit(admin.id, "customer.toggle", "user", userId, { active: !rows[0].isActive });
+    await audit(admin.id, "customer.toggle", "user", userId, {
+      active: !rows[0].isActive,
+    });
     revalidatePath(`/admin/customers/${userId}`);
-    return { ok: true, message: rows[0].isActive ? "Customer disabled." : "Customer enabled." };
+    return {
+      ok: true,
+      message: rows[0].isActive ? "Customer disabled." : "Customer enabled.",
+    };
   });
 }
 
@@ -1015,7 +1370,10 @@ export async function toggleCustomerAction(
 /* Top-up methods                                                     */
 /* ------------------------------------------------------------------ */
 
-export async function saveTopupMethodAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function saveTopupMethodAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("products.manage");
     const name = String(formData.get("name") ?? "");
@@ -1025,22 +1383,32 @@ export async function saveTopupMethodAction(_state: FormState, formData: FormDat
       description: String(formData.get("description") ?? ""),
       sortOrder: formData.get("sortOrder") ?? 0,
       isActive: bool(formData, "isActive"),
+      fields: parseFields(formData.get("fields") as string | null),
     });
 
     const id = optionalId(formData);
     const method = await saveTopupMethod(input, id);
-    await audit(admin.id, id ? "topup_method.update" : "topup_method.create", "topup_method", method.id, {
-      name: method.name,
-    });
+    await audit(
+      admin.id,
+      id ? "topup_method.update" : "topup_method.create",
+      "topup_method",
+      method.id,
+      {
+        name: method.name,
+      },
+    );
     revalidatePath("/admin/topup-methods");
     revalidatePath("/admin/products");
     revalidatePath("/");
     updateTag("storefront");
-    return { ok: true, message: "Top-up method saved." };
+    return { ok: true, message: "Product ID field set saved." };
   });
 }
 
-export async function deleteTopupMethodAction(_state: FormState, formData: FormData): Promise<FormState> {
+export async function deleteTopupMethodAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   return safe(async () => {
     const admin = await requireAdmin("products.manage");
     const id = Number(formData.get("id"));
@@ -1051,5 +1419,31 @@ export async function deleteTopupMethodAction(_state: FormState, formData: FormD
     revalidatePath("/");
     updateTag("storefront");
     return { ok: true, message: "Top-up method deleted." };
+  });
+}
+
+export async function setTopupMethodProductsAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  return safe(async () => {
+    const admin = await requireAdmin("products.manage");
+    const methodId = Number(formData.get("methodId"));
+    const productIds = formData
+      .getAll("productIds")
+      .map((value) => Number(value))
+      .filter((value) => Number.isInteger(value) && value > 0);
+    const count = await setTopupMethodProducts(methodId, productIds);
+    await audit(admin.id, "topup_method.products", "topup_method", methodId, {
+      count,
+    });
+    revalidatePath("/admin/topup-methods");
+    revalidatePath("/admin/products");
+    revalidatePath("/");
+    updateTag("storefront");
+    return {
+      ok: true,
+      message: `Product ID fields applied to ${count} product(s).`,
+    };
   });
 }

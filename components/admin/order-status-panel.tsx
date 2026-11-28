@@ -9,7 +9,9 @@ import type { OrderStatus } from "@/db/schema";
 import { btnPrimary, inputCls, selectCls } from "@/components/admin/ui";
 
 // Every status an admin can set directly. Refunded is set only by the refund workflow.
-const STATUSES: OrderStatus[] = ["pending_payment", "processing", "completed", "on_hold", "cancelled", "failed"];
+const STATUSES: OrderStatus[] = ["pending_payment", "processing", "completed", "on_hold", "cancelled", "failed", "refunded"];
+
+const QUICK_STATUSES: OrderStatus[] = ["processing", "completed", "failed", "cancelled"];
 
 const TONE: Record<string, string> = {
   processing: "bg-blue-600 hover:bg-blue-700",
@@ -65,7 +67,7 @@ export function OrderStatusPanel({
       <div>
         <p className="mb-2 text-xs font-semibold text-gray-500">Quick actions</p>
         <div className="flex flex-wrap gap-2">
-          {STATUSES.map((next) => {
+          {QUICK_STATUSES.map((next) => {
             const enabled = canSet(next) && !pending;
             return (
               <button

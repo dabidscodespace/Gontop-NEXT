@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 
 import { ActionForm } from "@/components/action-form";
-import { Card, Field, inputCls, PageIdentity } from "@/components/admin/ui";
+import { Card, Field, inputCls, PageIdentity, textareaCls } from "@/components/admin/ui";
 import { NoAccess } from "@/components/admin/no-access";
 import { getSession } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
@@ -45,7 +45,7 @@ export default async function AdminSettingsPage() {
         <SettingState label="Payment gateway" value={gatewayReady ? "Connected" : "Not configured"} good={gatewayReady} icon={CircleDollarSign} />
         <SettingState label="Wallet payments" value={settings.walletPaymentsEnabled ? "Allowed" : "Paused"} good={settings.walletPaymentsEnabled} icon={Wallet} />
         <SettingState label="Wallet deposits" value={settings.walletDepositsEnabled ? "Allowed" : "Paused"} good={settings.walletDepositsEnabled} icon={CircleDollarSign} />
-        <SettingState label="Storefront mode" value={settings.maintenanceMode ? "Maintenance" : "Live"} good={!settings.maintenanceMode} icon={Store} />
+        <SettingState label="Storefront mode" value={settings.maintenanceMode ? (settings.maintenanceKind === "coming_soon" ? "Coming soon page" : "Maintenance page") : "Live"} good={!settings.maintenanceMode} icon={Store} />
       </div>
 
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
@@ -94,8 +94,32 @@ export default async function AdminSettingsPage() {
             <div className="divide-y divide-gray-100 overflow-hidden rounded-xl border border-gray-200">
               <Toggle name="walletPaymentsEnabled" label="Allow wallet payments" description="Customers can pay for an order using their available wallet balance." defaultChecked={settings.walletPaymentsEnabled} />
               <Toggle name="walletDepositsEnabled" label="Allow wallet deposits" description="Customers can create new gateway payments to add wallet funds." defaultChecked={settings.walletDepositsEnabled} />
-              <Toggle name="maintenanceMode" label="Maintenance mode banner" description="Show the maintenance state on the storefront while administrators continue working." defaultChecked={settings.maintenanceMode} warning />
             </div>
+          </Card>
+
+          <Card title="Storefront mode" icon={Store} description="When closed, customers see a full-page notice and cannot place orders or pay.">
+            <div className="grid gap-2 sm:grid-cols-3">
+              {[
+                { value: "live", label: "Live", hint: "Store is open." },
+                { value: "maintenance", label: "Maintenance", hint: "Full page: under maintenance." },
+                { value: "coming_soon", label: "Coming soon", hint: "Full page: launching soon." },
+              ].map((option) => {
+                const current = !settings.maintenanceMode ? "live" : settings.maintenanceKind;
+                return (
+                  <label key={option.value} className="flex cursor-pointer flex-col gap-1 rounded-xl border border-gray-200 p-3 transition has-[:checked]:border-accent-orange has-[:checked]:bg-orange-50">
+                    <span className="flex items-center gap-2 text-sm font-extrabold text-gray-800">
+                      <input type="radio" name="storefrontMode" value={option.value} defaultChecked={current === option.value} className="accent-[#f96000]" />
+                      {option.label}
+                    </span>
+                    <span className="text-[11px] text-gray-500">{option.hint}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <label className="mt-4 block">
+              <span className="mb-1.5 block text-xs font-bold text-gray-700">Message shown to customers</span>
+              <textarea name="maintenanceMessage" rows={3} maxLength={300} defaultValue={settings.maintenanceMessage} placeholder="Leave empty for the default message." className={textareaCls} />
+            </label>
           </Card>
         </ActionForm>
 

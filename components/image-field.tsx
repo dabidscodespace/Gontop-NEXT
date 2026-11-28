@@ -10,13 +10,19 @@ export function ImageField({
   defaultValue = "",
   label = "Image",
   hint,
+  onChange,
 }: {
   name?: string;
   defaultValue?: string;
   label?: string;
   hint?: string;
+  onChange?: (value: string) => void;
 }) {
-  const [value, setValue] = useState(defaultValue);
+  const [value, setValueState] = useState(defaultValue);
+  const setValue = (next: string) => {
+    setValueState(next);
+    onChange?.(next);
+  };
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);

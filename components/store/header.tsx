@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
+  ChevronDown,
   ChevronRight,
   HelpCircle,
   LogOut,
@@ -25,6 +26,164 @@ function formatCoin(amount: number) {
   return Math.floor(amount).toLocaleString();
 }
 
+type MenuItem = {
+  icon: typeof Wallet;
+  label: string;
+  href: string;
+  external?: boolean;
+};
+
+function Avatar({
+  user,
+  className,
+}: {
+  user: SessionUser | null;
+  className: string;
+}) {
+  if (user?.picture) {
+    return (
+      <img
+        src={user.picture}
+        alt=""
+        className={`${className} rounded-full object-cover`}
+      />
+    );
+  }
+  return (
+    <div
+      className={`${className} flex items-center justify-center rounded-full bg-gradient-to-br from-accent-orange to-orange-600`}
+    >
+      <User className="h-1/2 w-1/2 text-white" />
+    </div>
+  );
+}
+
+/** Shared account menu body, used by both the desktop dropdown and the mobile drawer. */
+function AccountMenuBody({
+  user,
+  items,
+  balance,
+  onNavigate,
+  onLogout,
+  dark = false,
+}: {
+  user: SessionUser | null;
+  items: MenuItem[];
+  balance?: number;
+  onNavigate: () => void;
+  onLogout: () => void;
+  dark?: boolean;
+}) {
+  const line = dark ? "border-white/10" : "border-gray-200";
+  const titleText = dark ? "text-white" : "text-gray-900";
+  const subText = dark ? "text-gray-400" : "text-gray-500";
+  const itemText = dark
+    ? "text-gray-200 hover:bg-white/5 hover:text-white"
+    : "text-gray-700 hover:bg-gray-100 hover:text-gray-900";
+  const iconBox = dark
+    ? "bg-white/10 text-gray-300"
+    : "bg-gray-100 text-gray-500";
+  return (
+    <>
+      <div className="p-4">
+        <div className="flex items-center gap-3">
+          <Avatar
+            user={user}
+            className="h-12 w-12 ring-2 ring-accent-orange/60"
+          />
+          <div className="min-w-0 flex-1">
+            <p className={`truncate font-bold ${titleText}`}>
+              {user?.name || "Account"}
+            </p>
+            <p className={`truncate text-xs ${subText}`}>{user?.email}</p>
+          </div>
+        </div>
+      </div>
+
+      {balance !== undefined && (
+        <div className="px-4 pb-4">
+          <div className="flex items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-[#2a1d16] to-[#3a2415] p-3.5 text-white ring-1 ring-white/10">
+            <div className="flex min-w-0 items-center gap-3">
+              <img
+                src="/coin.png"
+                alt=""
+                className="h-11 w-11 shrink-0 object-contain"
+              />
+              <div className="min-w-0">
+                <p className="text-xs text-white/60">G Coin Balance</p>
+                <p className="text-lg font-black leading-tight tabular-nums">
+                  {Math.floor(balance).toLocaleString()}
+                  <span className="ml-1 text-xs font-medium text-white/60">
+                    coins
+                  </span>
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/account?tab=wallet"
+              onClick={onNavigate}
+              className="flex shrink-0 items-center gap-1 rounded-xl bg-accent-orange px-3.5 py-2 text-sm font-bold text-white transition hover:bg-orange-600"
+            >
+              <Plus className="h-4 w-4" /> Top Up
+            </Link>
+          </div>
+        </div>
+      )}
+
+      <div className={`border-t p-2 ${line}`}>
+        {items.map((item) => {
+          const className = `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${itemText}`;
+          const content = (
+            <>
+              <span
+                className={`flex h-9 w-9 items-center justify-center rounded-lg transition group-hover:bg-accent-orange/15 group-hover:text-accent-orange ${iconBox}`}
+              >
+                <item.icon className="h-4.5 w-4.5" />
+              </span>
+              <span className="flex-1">{item.label}</span>
+              <ChevronRight className="h-4 w-4 text-gray-300" />
+            </>
+          );
+          return item.external ? (
+            <a
+              key={item.label}
+              href={item.href}
+              target="_blank"
+              rel="noreferrer"
+              onClick={onNavigate}
+              className={className}
+            >
+              {content}
+            </a>
+          ) : (
+            <Link
+              key={item.label}
+              href={item.href}
+              onClick={onNavigate}
+              className={className}
+            >
+              {content}
+            </Link>
+          );
+        })}
+      </div>
+
+      <div className={`border-t p-2 ${line}`}>
+        <button
+          type="button"
+          onClick={onLogout}
+          className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-red-500 transition hover:bg-red-500/10"
+        >
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-red-500/10">
+            <LogOut className="h-4.5 w-4.5" />
+          </span>
+          Sign out
+        </button>
+      </div>
+    </>
+  );
+}
+
 export function Header({
   user,
   balance,
@@ -35,15 +194,25 @@ export function Header({
   supportUrl: string;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [searchOpen, setSearchOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [animating, setAnimating] = useState(false);
 
+  // Close menus on route change (adjust state during render instead of in an effect).
+  const [lastPathname, setLastPathname] = useState(pathname);
+  if (lastPathname !== pathname) {
+    setLastPathname(pathname);
+    setMenuOpen(false);
+    setDrawerOpen(false);
+  }
+
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!drawerOpen) return;
     const timer = requestAnimationFrame(() => setAnimating(true));
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeMenu();
+      if (event.key === "Escape") closeDrawer();
     };
     document.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
@@ -52,324 +221,205 @@ export function Header({
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = "";
     };
+  }, [drawerOpen]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, [menuOpen]);
 
-  function openMenu() {
-    setMenuOpen(true);
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    document.addEventListener("keydown", onShortcut);
+    return () => document.removeEventListener("keydown", onShortcut);
+  }, []);
+
+  function openDrawer() {
+    setDrawerOpen(true);
   }
 
-  function closeMenu() {
+  function closeDrawer() {
     setAnimating(false);
-    window.setTimeout(() => setMenuOpen(false), 250);
+    window.setTimeout(() => setDrawerOpen(false), 250);
   }
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
     setMenuOpen(false);
+    setDrawerOpen(false);
     router.push("/");
     router.refresh();
   }
 
-  const menuItems = [
-    { icon: Wallet, label: "G Coin", href: "/wallet", subtitle: `${formatCoin(balance)} coins` },
-    { icon: ShoppingBag, label: "Orders", href: "/orders" },
-    { icon: Settings, label: "Account", href: "/account" },
+  const menuItems: MenuItem[] = [
+    { icon: Wallet, label: "G Coin Wallet", href: "/account?tab=wallet" },
+    { icon: ShoppingBag, label: "My Orders", href: "/account?tab=orders" },
+    { icon: Settings, label: "Profile", href: "/account" },
     { icon: HelpCircle, label: "Support", href: supportUrl, external: true },
   ];
 
   return (
     <>
-      <div className="sticky top-0 z-50 w-full bg-primary">
-        <nav className="mx-auto flex w-full max-w-6xl items-center justify-between px-3 py-2">
-          <div className="flex items-center gap-4">
-            <Link href="/" className="flex items-center text-lg font-bold text-accent-orange">
-              <img src="/logo.png" alt="GONTOP logo" className="h-12" />
-            </Link>
-            <span className="hidden text-lg font-normal italic text-white md:block">
+      <header className="sticky top-0 z-50 w-full border-b border-white/10 bg-[#1c1c20]">
+        <nav className="mx-auto flex h-16 w-full max-w-6xl items-center gap-3 px-3 md:px-4">
+          <Link
+            href="/"
+            className="flex shrink-0 items-center gap-3"
+            aria-label="GONTOP home"
+          >
+            <img src="/logo.png" alt="GONTOP" className="h-10 w-auto md:h-11" />
+            <span className="whitespace-nowrap text-sm italic text-white md:text-base">
               Great deals are guaranteed!
             </span>
-          </div>
+          </Link>
 
-          <div className="flex items-center gap-3 md:gap-4">
+          <div className="ml-auto flex items-center gap-2">
             <button
+              type="button"
               onClick={() => setSearchOpen(true)}
-              className="hidden h-10 cursor-pointer items-center gap-2 rounded-lg bg-secondary px-3 text-white/70 transition-colors hover:bg-secondary/80 hover:text-white md:flex"
+              className="hidden h-10 w-56 cursor-pointer items-center gap-2.5 rounded-xl border border-white/15 bg-[#2a2a31] px-3.5 text-left text-gray-400 transition hover:border-accent-orange/50 hover:bg-white/10 md:flex lg:w-72"
             >
-              <Search className="h-4 w-4" />
-              <span className="text-sm">Search games...</span>
+              <Search className="h-4 w-4 shrink-0" />
+              <span className="flex-1 truncate text-sm">Search games…</span>
+              <kbd className="rounded-md border border-white/10 bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-gray-300">
+                Ctrl K
+              </kbd>
             </button>
 
             <button
+              type="button"
               onClick={() => setSearchOpen(true)}
               aria-label="Search"
-              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg bg-secondary text-white/70 transition-colors hover:bg-secondary/80 hover:text-white md:hidden"
+              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-white/15 bg-[#2a2a31] text-white md:hidden"
             >
-              <Search className="h-5 w-5" />
+              <Search className="h-4.5 w-4.5" />
             </button>
 
-            {user ? (
-              <button
-                onClick={openMenu}
-                className="hidden h-10 cursor-pointer items-center gap-2 rounded-full bg-secondary px-3 transition-colors hover:bg-secondary/80 md:flex"
+            {user && (
+              <Link
+                href="/account?tab=wallet"
+                className="hidden h-10 items-center gap-2 rounded-xl border border-white/15 bg-[#2a2a31] pl-2.5 pr-3 transition hover:border-accent-orange/60 lg:flex"
               >
-                <span className="text-sm font-bold text-white">{formatCoin(balance)}</span>
-                <img src="/coin.png" alt="coin" className="h-7 w-7 object-contain" />
-              </button>
-            ) : (
-              <div className="hidden h-10 items-center justify-end gap-2 rounded-full bg-secondary px-3 md:flex">
-                <span className="text-sm font-bold text-white">0</span>
-                <img src="/coin.png" alt="coin" className="h-7 w-7 object-contain" />
-              </div>
+                <img
+                  src="/coin.png"
+                  alt=""
+                  className="h-6 w-6 object-contain"
+                />
+                <span className="text-sm font-extrabold text-white">
+                  {formatCoin(balance)}
+                </span>
+              </Link>
             )}
 
             {user ? (
-              <button
-                onClick={openMenu}
-                aria-label="Account menu"
-                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg bg-secondary transition-colors hover:bg-secondary/80 md:w-auto md:gap-2 md:px-2"
-              >
-                {user.picture ? (
-                  <img
-                    src={user.picture}
-                    alt={user.name}
-                    className="h-8 w-8 rounded-full object-cover"
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((open) => !open)}
+                  aria-expanded={menuOpen}
+                  aria-haspopup="menu"
+                  className="hidden h-10 cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-[#2a2a31] py-1 pl-1 pr-2.5 transition hover:border-accent-orange/60 md:flex"
+                >
+                  <Avatar user={user} className="h-8 w-8" />
+                  <span className="max-w-[110px] truncate text-sm font-semibold text-white">
+                    {user.name || user.email.split("@")[0]}
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-gray-300 transition ${menuOpen ? "rotate-180" : ""}`}
                   />
-                ) : (
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-orange">
-                    <User className="h-4 w-4 text-white" />
-                  </div>
-                )}
-                <span className="hidden max-w-[100px] truncate text-sm font-medium text-white md:block">
-                  {user.name || user.email.split("@")[0]}
-                </span>
-              </button>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openDrawer}
+                  aria-label="Account menu"
+                  className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-white/15 bg-[#2a2a31] md:hidden"
+                >
+                  <Avatar user={user} className="h-7 w-7" />
+                </button>
+              </>
             ) : (
               <Link
                 href="/login"
-                className="flex h-10 items-center rounded-lg border border-accent-orange bg-accent-orange px-4 text-sm font-medium text-white transition-colors hover:bg-accent-orange/90"
+                className="flex h-10 items-center rounded-xl bg-accent-orange px-4 text-sm font-bold text-white shadow-md shadow-orange-500/20 transition hover:bg-orange-600"
               >
                 Login
               </Link>
             )}
           </div>
+
+          {user && menuOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-40 hidden md:block"
+                onClick={() => setMenuOpen(false)}
+              />
+              <div
+                role="menu"
+                className="absolute right-4 top-[68px] z-50 hidden w-80 overflow-hidden rounded-2xl border border-white/10 bg-[#1c1c20] shadow-2xl shadow-black/40 md:block"
+              >
+                <AccountMenuBody
+                  user={user}
+                  items={menuItems.filter(
+                    (item) => item.label !== "G Coin Wallet",
+                  )}
+                  balance={balance}
+                  onNavigate={() => setMenuOpen(false)}
+                  onLogout={logout}
+                  dark
+                />
+              </div>
+            </>
+          )}
         </nav>
-      </div>
+      </header>
 
       <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} />
 
-      {menuOpen && (
+      {drawerOpen && user && (
         <>
           <div
-            onClick={closeMenu}
-            className={`fixed inset-0 z-[998] bg-black/60 backdrop-blur-sm transition-opacity duration-300 ${
+            onClick={closeDrawer}
+            className={`fixed inset-0 z-[998] bg-black/60 backdrop-blur-sm transition-opacity duration-300 md:hidden ${
               animating ? "opacity-100" : "opacity-0"
             }`}
           />
-
-          <div
-            className={`fixed inset-y-0 right-0 z-[999] flex w-75 max-w-[85vw] flex-col bg-primary shadow-2xl transition-transform duration-300 ease-out md:hidden ${
+          <aside
+            className={`fixed inset-y-0 right-0 z-[999] flex w-80 max-w-[88vw] flex-col overflow-y-auto bg-[#1c1c20] shadow-2xl transition-transform duration-300 ease-out md:hidden ${
               animating ? "translate-x-0" : "translate-x-full"
             }`}
           >
-            <div className="flex items-center justify-between border-b border-white/10 p-4">
-              <Link href="/" onClick={closeMenu}>
-                <img src="/logo.png" alt="GONTOP" className="h-10" />
-              </Link>
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+              <span className="text-sm font-bold uppercase tracking-wider text-gray-400">
+                Account
+              </span>
               <button
-                onClick={closeMenu}
+                type="button"
+                onClick={closeDrawer}
                 aria-label="Close menu"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-gray-200 hover:bg-white/20"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-
-            <div className="border-b border-white/10 p-4">
-              <div className="flex items-center gap-3">
-                {user?.picture ? (
-                  <img
-                    src={user.picture}
-                    alt={user.name}
-                    className="h-14 w-14 rounded-full object-cover ring-2 ring-accent-orange"
-                  />
-                ) : (
-                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-accent-orange">
-                    <User className="h-7 w-7 text-white" />
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-lg font-semibold text-white">{user?.name || "User"}</p>
-                  <p className="truncate text-sm text-white/60">{user?.email}</p>
-                </div>
-              </div>
-
-              <div className="mt-4 flex items-center justify-between rounded-xl bg-gradient-to-r from-accent-orange/20 to-yellow-500/20 p-3">
-                <div className="flex items-center gap-2">
-                  <img src="/coin.png" alt="G Coin" className="h-10 w-10 object-contain" />
-                  <div>
-                    <p className="text-xs text-white/60">G Coin Balance</p>
-                    <p className="text-lg font-bold leading-none text-white">
-                      {formatCoin(balance)} <span className="text-xs font-normal text-white/50">coins</span>
-                    </p>
-                  </div>
-                </div>
-                <Link
-                  href="/wallet"
-                  onClick={closeMenu}
-                  className="flex items-center gap-1 rounded-lg bg-accent-orange px-3 py-2 text-sm font-medium text-white hover:bg-accent-orange/90"
-                >
-                  <Plus className="h-3.5 w-3.5" /> Top Up
-                </Link>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto py-2">
-              {menuItems.map((item) => {
-                const content = (
-                  <>
-                    <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/10">
-                      <item.icon className="h-5 w-5" />
-                    </div>
-                    <div className="flex-1">
-                      <p className="font-medium">{item.label}</p>
-                      {item.subtitle && <p className="text-xs text-white/50">{item.subtitle}</p>}
-                    </div>
-                    <ChevronRight className="h-4 w-4 text-white/40" />
-                  </>
-                );
-                return item.external ? (
-                  <a
-                    key={item.label}
-                    href={item.href}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={closeMenu}
-                    className="flex items-center gap-3 px-4 py-3.5 text-white/80 transition-colors hover:bg-white/10 hover:text-white"
-                  >
-                    {content}
-                  </a>
-                ) : (
-                  <Link
-                    key={item.label}
-                    href={item.href}
-                    onClick={closeMenu}
-                    className="flex items-center gap-3 px-4 py-3.5 text-white/80 transition-colors hover:bg-white/10 hover:text-white"
-                  >
-                    {content}
-                  </Link>
-                );
-              })}
-            </div>
-
-            <div className="border-t border-white/10 p-4">
-              <button
-                onClick={logout}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-red-500/20 py-3.5 font-medium text-red-400 transition-colors hover:bg-red-500/30"
-              >
-                <LogOut className="h-5 w-5" /> Logout
-              </button>
-            </div>
-          </div>
-
-          <div
-            className={`fixed right-4 top-16 z-[999] hidden transition-all duration-300 ease-out md:block ${
-              animating
-                ? "translate-y-0 scale-100 opacity-100"
-                : "pointer-events-none -translate-y-4 scale-95 opacity-0"
-            }`}
-          >
-            <div className="w-105 overflow-hidden rounded-2xl border border-white/10 bg-primary shadow-2xl">
-              <div className="border-b border-white/10 p-5">
-                <div className="flex items-center gap-4">
-                  {user?.picture ? (
-                    <img
-                      src={user.picture}
-                      alt={user.name}
-                      className="h-16 w-16 rounded-full object-cover ring-2 ring-accent-orange"
-                    />
-                  ) : (
-                    <div className="flex h-16 w-16 items-center justify-center rounded-full bg-accent-orange">
-                      <User className="h-8 w-8 text-white" />
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-lg font-bold text-white">{user?.name || "User"}</p>
-                    <p className="truncate text-sm text-white/60">{user?.email}</p>
-                  </div>
-                  <button
-                    onClick={closeMenu}
-                    aria-label="Close menu"
-                    className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
-                  >
-                    <X className="h-5 w-5" />
-                  </button>
-                </div>
-
-                <div className="mt-4 flex items-center justify-between rounded-xl bg-gradient-to-r from-accent-orange/20 to-yellow-500/20 p-3">
-                  <div className="flex items-center gap-2">
-                    <img src="/coin.png" alt="G Coin" className="h-10 w-10 object-contain" />
-                    <div>
-                      <p className="text-xs text-white/60">G Coin Balance</p>
-                      <p className="text-lg font-bold leading-none text-white">
-                        {formatCoin(balance)}{" "}
-                        <span className="text-xs font-normal text-white/50">coins</span>
-                      </p>
-                    </div>
-                  </div>
-                  <Link
-                    href="/wallet"
-                    onClick={closeMenu}
-                    className="flex items-center gap-1 rounded-lg bg-accent-orange px-3 py-2 text-sm font-medium text-white hover:bg-accent-orange/90"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Top Up
-                  </Link>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 p-4">
-                {menuItems.map((item) => {
-                  const content = (
-                    <>
-                      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/10 transition-colors group-hover:bg-accent-orange/20">
-                        <item.icon className="h-6 w-6 text-white/70 transition-colors group-hover:text-accent-orange" />
-                      </div>
-                      <span className="text-sm font-medium text-white/80">{item.label}</span>
-                    </>
-                  );
-                  return item.external ? (
-                    <a
-                      key={item.label}
-                      href={item.href}
-                      target="_blank"
-                      rel="noreferrer"
-                      onClick={closeMenu}
-                      className="group flex flex-col items-center gap-2 rounded-xl bg-white/5 p-4 transition-all hover:bg-white/10"
-                    >
-                      {content}
-                    </a>
-                  ) : (
-                    <Link
-                      key={item.label}
-                      href={item.href}
-                      onClick={closeMenu}
-                      className="group flex flex-col items-center gap-2 rounded-xl bg-white/5 p-4 transition-all hover:bg-white/10"
-                    >
-                      {content}
-                    </Link>
-                  );
-                })}
-              </div>
-
-              <div className="border-t border-white/10 p-4">
-                <button
-                  onClick={logout}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-red-500/20 py-3 font-medium text-red-400 transition-colors hover:bg-red-500/30"
-                >
-                  <LogOut className="h-5 w-5" /> Logout
-                </button>
-              </div>
-            </div>
-          </div>
+            <AccountMenuBody
+              user={user}
+              items={menuItems.filter((item) => item.label !== "G Coin Wallet")}
+              balance={balance}
+              onNavigate={closeDrawer}
+              onLogout={logout}
+              dark
+            />
+          </aside>
         </>
       )}
     </>

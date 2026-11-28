@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 
 import { settings } from "@/db/schema";
 import { getDb } from "@/lib/db";
-import { money } from "@/lib/money";
+import { AppError, money } from "@/lib/money";
 
 export type StoreSettings = {
   storeName: string;
@@ -16,6 +16,8 @@ export type StoreSettings = {
   minDepositAmount: number;
   maxDepositAmount: number;
   maintenanceMode: boolean;
+  maintenanceKind: "maintenance" | "coming_soon";
+  maintenanceMessage: string;
   orderPollingSeconds: number;
 };
 
@@ -29,8 +31,32 @@ export const DEFAULT_SETTINGS: StoreSettings = {
   minDepositAmount: 10,
   maxDepositAmount: 100000,
   maintenanceMode: false,
+  maintenanceKind: "maintenance",
+  maintenanceMessage: "",
   orderPollingSeconds: 4,
 };
+
+/** Throws while the storefront is closed, so no new orders or payments start. */
+export function assertStoreOpen(settings: StoreSettings) {
+  if (settings.maintenanceMode) {
+    throw new AppError(
+      maintenanceCopy(settings).message,
+      503,
+    );
+  }
+}
+
+export function maintenanceCopy(settings: StoreSettings) {
+  const comingSoon = settings.maintenanceKind === "coming_soon";
+  return {
+    title: comingSoon ? "Coming soon" : "Under maintenance",
+    message:
+      settings.maintenanceMessage.trim() ||
+      (comingSoon
+        ? "We are almost ready. Please check back shortly."
+        : "We are working on the store right now. Orders are paused and will open again soon."),
+  };
+}
 
 const SETTINGS_KEY = "store";
 

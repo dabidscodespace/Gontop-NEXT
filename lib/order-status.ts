@@ -7,16 +7,20 @@ import type { OrderFulfillmentStatus, OrderPaymentStatus, OrderStatus } from "@/
  */
 export const TERMINAL_STATUSES: OrderStatus[] = ["completed", "cancelled", "refunded"];
 
-export const ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
-  pending_payment: ["cancelled", "failed"],
-  processing: ["completed", "failed", "on_hold"],
-  on_hold: ["processing", "failed"],
-  // Retry: a failed fulfillment of a paid order can be started again.
-  failed: ["processing"],
-  completed: [],
-  cancelled: [],
-  refunded: [],
-};
+/** Admins may set any order status directly; no status is blocked. */
+const ALL_ORDER_STATUSES: OrderStatus[] = [
+  "pending_payment",
+  "processing",
+  "completed",
+  "failed",
+  "on_hold",
+  "cancelled",
+  "refunded",
+];
+
+export const ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = Object.fromEntries(
+  ALL_ORDER_STATUSES.map((status) => [status, ALL_ORDER_STATUSES.filter((next) => next !== status)]),
+) as Record<OrderStatus, OrderStatus[]>;
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   pending_payment: "Pending Payment",

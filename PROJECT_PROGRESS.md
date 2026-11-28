@@ -227,3 +227,43 @@ Stages 1–5 implemented, migrations 0010–0011 additive and applied in tests, 
 - Refund history is now a scan-friendly activity list with destination, status, reference, reason, timestamp, and contextual reconciliation action.
 - Category product assignment now uses a dedicated catalogue picker instead of a long checkbox list: product/game search, game and lifecycle filters, bulk-add for current results, selected-product count, image/state context, removal, and accessible up/down storefront ordering. Category editing has more working space, explicit Manage actions, and newly created categories reopen in edit mode. Existing multi-category relationships, ordered `category_products` persistence, validation, audit and storefront revalidation remain unchanged.
 - Verification: TypeScript, ESLint, production build, and `git diff --check` pass. All authenticated admin routes render over the production server, including refund and wallet-adjustment triggers. Tests remain 260/260: flows 134/134, lifecycle 55/55, catalogue 23/23, dashboard 48/48.
+
+## Customer frontend overhaul — stage 1 (partial)
+- Inspected the storefront: header/mobile nav, account, orders, order details (OrderTracker polls via settings interval), wallet, and existing `order_notes.customer_visible` plus `delivery_message` for customer messages.
+- Account layout: shared `AccountShell` (`components/store/account-shell.tsx`) with a left sidebar (user card, Orders/Wallet/License keys/Profile nav, logout, help) and a main column. Mobile collapses the sidebar nav into a horizontal row. Routes stay `/orders`, `/account`, `/account/licenses`.
+- Orders page: welcome banner, four stat cards, filter chips with counts, order search, and row list with View action.
+- Orders: URL-based status filters (All, Processing, Pending, Completed, Failed, Cancelled, Refunded) and order-number search (`?status=&q=`). Filters are server-side on the existing `getUserOrders` data.
+- Verification: TypeScript clean; authenticated render checks for `/orders` (tabs, filter/search state), `/account`, and `/account/licenses` in the browser. Filter results with real orders were not exercised (the test account had none).
+- Test artifact: a temporary customer `tmp-ui-check@example.com` was created for these checks and still exists. Remove it from the users table (the dev server holds the PGlite lock, so a script could not delete it).
+
+### Missing backend capabilities (not implemented; no fake data)
+- Digital license keys: no table, delivery, or ownership model exists. The License Keys tab shows an empty state only.
+- Customer replies on orders: only admin-authored `customer_visible` notes and `delivery_message` exist. There is no customer-to-support message API.
+- Orders list: does not return payment status, fulfillment status, or refund data. Full status cards need an extended query.
+- Order details: the unified details, progress, and key sections are not yet consolidated into one shared component.
+
+### Remaining stages
+- Navbar redesign (desktop and mobile), unified order details component, post-checkout confirmation, profile tab polish, mobile application-like layout, and the full test matrix in the brief.
+
+## Store light/dark theme and navbar/profile redesign
+
+- Theme: `lib/theme.ts` (cookie `gontop-theme`, default light). `app/(store)/layout.tsx` applies a `.dark` class server-side, so there is no theme flash. `app/globals.css` adds a `dark` variant and remaps the store's neutral palette (`bg-white`, `text-gray-*`, `border-gray-*`) under `.dark` only. The admin panel is not affected.
+- `components/store/theme-toggle.tsx`: `ThemeToggle` (navbar icon) and `ThemeSwitcher` (Light/Dark segmented control on the profile page).
+- `components/store/header.tsx`: rewritten. Glass sticky bar, search pill (Ctrl K), wallet chip, theme toggle, account dropdown on desktop, drawer on mobile. Both use one shared menu body.
+- `components/store/account-forms.tsx`: `ProfileForm` (name and phone validation, dirty tracking, discard, loading, success and error states) and `PasswordForm` (strength meter, confirm match, show toggle).
+- `app/(store)/account/page.tsx`: profile hero, personal info, security, appearance, account details, and quick links.
+- `components/store/account-shell.tsx`: background pattern moved to a class that dark mode disables.
+
+Verified: `tsc --noEmit` passes. Browser checks: profile renders in dark and light, mobile width.
+Not yet verified: desktop dropdown menu, order pages in dark mode, and a full pass on remaining stages.
+Missing capabilities: unchanged (license key delivery, customer messages).
+
+## Order details (shared component)
+
+- Added `getCustomerOrderView` (`lib/services/orders.ts`) and `GET /api/orders/[publicId]/detail`. Internal notes, actor details and raw fulfillment messages are withheld; only customer-visible notes are returned.
+- Added `components/store/order-details.tsx` (`OrderDetails`): status hero with stepper for every customer-facing status (pending_payment, processing, on_hold, completed, failed, cancelled, refunded), live updates from the detail endpoint (faster while active, paused when hidden), copy buttons for top-up fields and transaction ID, delivery messages, refund list, payment summary, timeline, and support.
+- `app/(store)/orders/[publicId]/page.tsx` now renders `OrderDetails`. `components/store/order-tracker.tsx` removed.
+- Verified: `tsc --noEmit` and eslint pass. A fixture run covered all seven statuses through the detail API (correct status, internal note withheld). Visual check was done on mobile for the completed order only.
+- Not yet verified: dark mode of the detail page, the post-checkout redirect into this view, and the failed/on_hold/refunded visuals in the browser.
+- Blocker: the main local database `.data/gontop` fails to open (`PGlite failed to initialize properly`), so the dev server cannot serve pages. Cause not confirmed; it may be damage from an interrupted process. Restore from backup or reset it, and re-run seeding, before further browser checks.
+- Remaining tasks: post-checkout confirmation page, Stage 2–12 items, and removal of the `tmp-ui-check@example.com` test account.

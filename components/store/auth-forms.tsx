@@ -293,10 +293,12 @@ export function RegisterForm({ next }: { next?: string }) {
         </div>
         <div>
           <label htmlFor="reg-phone" className="mb-1 block text-xs font-semibold text-gray-600">
-            Phone <span className="font-normal text-gray-400">(optional)</span>
+            WhatsApp number <span className="font-normal text-gray-400">(optional)</span>
           </label>
           <input
             id="reg-phone"
+            type="tel"
+            inputMode="tel"
             value={form.phone}
             onChange={(event) => setForm({ ...form, phone: event.target.value })}
             placeholder="01XXXXXXXXX"

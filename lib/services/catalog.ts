@@ -6,7 +6,6 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
   banners,
   categories,
-  categoryGames,
   categoryProducts,
   games,
   products,
@@ -23,7 +22,7 @@ import {
 } from "@/lib/catalog-rules";
 import { gameLivenessMap, loadGameLiveness } from "@/lib/services/eligibility";
 
-/** One homepage tile. Both category layouts use this shape, so one card design renders everything. */
+/** One product tile. Every storefront card uses this shape. */
 export type HomeCard = {
   id: number;
   name: string;
@@ -31,16 +30,27 @@ export type HomeCard = {
   href: string;
   stockStatus: string;
   stockQuantity: number | null;
-  /** Popular Games only: the buyable regional products shown in the variant modal. */
-  variants?: HomeCard[];
+  /** Popular Games cards: number of buyable products inside the category. */
+  productCount?: number;
+  /** Popular Games cards: small corner label such as "HOT". */
+  highlight?: string;
 };
 
+/** A homepage section: buyable products linking straight to their product pages. */
 export type StoreCategory = {
   id: number;
   name: string;
   slug: string;
-  layout: "parent_games" | "products";
+  subtitle: string;
   items: HomeCard[];
+};
+
+/** A Popular Games card. Its image and name come from the category; its products open in a modal. */
+export type PopularCategory = {
+  id: number;
+  name: string;
+  image: string | null;
+  products: HomeCard[];
 };
 
 async function loadStorefront() {
@@ -52,7 +62,6 @@ async function loadStorefront() {
     productRows,
     variationRows,
     categoryRows,
-    gameLinks,
     productLinks,
   ] = await Promise.all([
     db
@@ -60,10 +69,7 @@ async function loadStorefront() {
       .from(banners)
       .where(eq(banners.isActive, true))
       .orderBy(asc(banners.sortOrder), asc(banners.id)),
-    db
-      .select()
-      .from(games)
-      .orderBy(asc(games.sortOrder), asc(games.name)),
+    db.select().from(games).orderBy(asc(games.sortOrder), asc(games.name)),
     db
       .select({
         id: products.id,
@@ -73,8 +79,17 @@ async function loadStorefront() {
         image: products.image,
       })
       .from(products)
-      .where(and(eq(products.status, "published"), eq(products.availability, "available")))
-      .orderBy(desc(products.isFeatured), asc(products.sortOrder), asc(products.name)),
+      .where(
+        and(
+          eq(products.status, "published"),
+          eq(products.availability, "available"),
+        ),
+      )
+      .orderBy(
+        desc(products.isFeatured),
+        asc(products.sortOrder),
+        asc(products.name),
+      ),
     db
       .select({
         id: variations.id,
@@ -85,23 +100,23 @@ async function loadStorefront() {
         saleEndsAt: variations.saleEndsAt,
         stockStatus: variations.stockStatus,
         stockQuantity: variations.stockQuantity,
+        infoEnabled: variations.infoEnabled,
+        infoText: variations.infoText,
+        bannerText: variations.bannerText,
       })
       .from(variations)
-      .where(and(eq(variations.status, "published"), eq(variations.availability, "available")))
+      .where(
+        and(
+          eq(variations.status, "published"),
+          eq(variations.availability, "available"),
+        ),
+      )
       .orderBy(asc(variations.sortOrder), asc(variations.id)),
     db
       .select()
       .from(categories)
-      .where(and(eq(categories.isActive, true), eq(categories.showOnHome, true)))
+      .where(eq(categories.isActive, true))
       .orderBy(asc(categories.sortOrder), asc(categories.name)),
-    db
-      .select({
-        categoryId: categoryGames.categoryId,
-        gameId: categoryGames.gameId,
-        sortOrder: categoryGames.sortOrder,
-      })
-      .from(categoryGames)
-      .orderBy(asc(categoryGames.sortOrder)),
     db
       .select({
         categoryId: categoryProducts.categoryId,
@@ -118,10 +133,10 @@ async function loadStorefront() {
   for (const v of variationRows) {
     const current = cheapestByProduct.get(v.productId);
     const price = Number(effectivePricing(v).price);
-    if (!current || price < Number(effectivePricing(current).price)) cheapestByProduct.set(v.productId, v);
+    if (!current || price < Number(effectivePricing(current).price))
+      cheapestByProduct.set(v.productId, v);
   }
 
-  const gamesById = new Map(gameRows.map((game) => [game.id, game]));
   const liveGames = gameLivenessMap(gameRows);
   const buyableProducts = new Map<number, (typeof productRows)[number]>();
   for (const product of productRows) {
@@ -142,54 +157,36 @@ async function loadStorefront() {
     };
   };
 
-  const homeCategories: StoreCategory[] = categoryRows.map((category) => {
-    let items: HomeCard[];
+  const categoryProductCards = (categoryId: number) =>
+    productLinks
+      .filter((link) => link.categoryId === categoryId)
+      .map((link) => buyableProducts.get(link.productId))
+      .filter((product): product is (typeof productRows)[number] =>
+        Boolean(product),
+      )
+      .map(productCard);
 
-    if (category.layout === "products") {
-      items = productLinks
-        .filter((link) => link.categoryId === category.id)
-        .map((link) => buyableProducts.get(link.productId))
-        .filter((product): product is (typeof productRows)[number] => Boolean(product))
-        .map(productCard);
-    } else {
-      items = gameLinks
-        .filter((link) => link.categoryId === category.id)
-        .map((link) => gamesById.get(link.gameId))
-        .filter((game): game is (typeof gameRows)[number] => Boolean(game))
-        .filter((game) => game.isActive && liveGames.get(game.id))
-        .map((game): HomeCard | null => {
-          // Regional games (children) sell under their parent's card.
-          const regionIds = new Set([game.id, ...gameRows.filter((g) => g.parentId === game.id).map((g) => g.id)]);
-          const gameVariants = [...buyableProducts.values()]
-            .filter((product) => regionIds.has(product.gameId))
-            .map(productCard);
-          if (gameVariants.length === 0) return null;
-          // One buyable variant links straight to its product; several open the game's variant list.
-          const single = gameVariants.length === 1 ? gameVariants[0] : null;
-          return {
-            id: game.id,
-            name: game.name,
-            image: game.image,
-            href: single ? single.href : `/games/${game.slug}`,
-            stockStatus: "instock",
-            stockQuantity: null,
-            // Several regional packages open in the Popular Games variant modal.
-            variants: single ? undefined : gameVariants,
-          };
-        })
-        .filter((card): card is HomeCard => card !== null);
-    }
-
-    if (category.gameLimit > 0) items = items.slice(0, category.gameLimit);
-
-    return {
+  const homeCategories: StoreCategory[] = categoryRows
+    .filter((category) => category.showOnHome)
+    .map((category) => ({
       id: category.id,
       name: category.name,
       slug: category.slug,
-      layout: category.layout === "products" ? "products" : "parent_games",
-      items,
-    };
-  });
+      subtitle: category.subtitle,
+      items: categoryProductCards(category.id),
+    }));
+
+  // A Popular Games card needs at least one buyable product, otherwise its modal would be empty.
+  const popularCategories: PopularCategory[] = categoryRows
+    .filter((category) => category.showInPopular)
+    .sort((a, b) => a.popularSortOrder - b.popularSortOrder || a.id - b.id)
+    .map((category) => ({
+      id: category.id,
+      name: category.name,
+      image: category.image,
+      products: categoryProductCards(category.id),
+    }))
+    .filter((category) => category.products.length > 0);
 
   return {
     banners: bannerRows.map((banner) => ({
@@ -200,6 +197,7 @@ async function loadStorefront() {
       link: banner.link,
     })),
     categories: homeCategories,
+    popularCategories,
   };
 }
 
@@ -208,10 +206,14 @@ async function loadStorefront() {
  * updateTag("storefront") so changes show immediately; the 60s window is a backstop
  * (e.g. stock changes made by orders).
  */
-export const getStorefront = unstable_cache(loadStorefront, ["storefront-catalog"], {
-  tags: ["storefront"],
-  revalidate: 60,
-});
+export const getStorefront = unstable_cache(
+  loadStorefront,
+  ["storefront-catalog"],
+  {
+    tags: ["storefront"],
+    revalidate: 60,
+  },
+);
 
 export async function getProductBySlug(slug: string) {
   const db = await getDb();
@@ -241,22 +243,30 @@ export async function getProductBySlug(slug: string) {
     : [];
   const now = new Date();
 
-  // Each package carries its effective top-up method and customer fields:
-  // its own override when set, otherwise the product's.
+  // Each package carries its effective top-up method and that method's customer
+  // fields: its own override when set, otherwise the product's.
   const methodIds = [
     ...new Set(
-      [row.product.topupMethodId, ...variationRows.map((v) => v.topupMethodId)].filter(
-        (id): id is number => id !== null,
-      ),
+      [
+        row.product.topupMethodId,
+        ...variationRows.map((v) => v.topupMethodId),
+      ].filter((id): id is number => id !== null),
     ),
   ];
   const methodRows = methodIds.length
     ? await db
-        .select({ id: topupMethods.id, name: topupMethods.name })
+        .select({
+          id: topupMethods.id,
+          name: topupMethods.name,
+          fields: topupMethods.fields,
+        })
         .from(topupMethods)
         .where(inArray(topupMethods.id, methodIds))
     : [];
-  const methodName = (id: number | null) => methodRows.find((m) => m.id === id)?.name ?? "";
+  const methodName = (id: number | null) =>
+    methodRows.find((m) => m.id === id)?.name ?? "";
+  const methodFields = (id: number | null) =>
+    (methodRows.find((m) => m.id === id)?.fields ?? []) as ProductField[];
 
   return {
     product: row.product,
@@ -266,10 +276,14 @@ export async function getProductBySlug(slug: string) {
       ...variation,
       // Charged and displayed prices reflect any sale window at this moment.
       ...effectivePricing(variation, now),
-      fields: (variation.fields ?? row.product.fields ?? []) as ProductField[],
-      topupMethodName: methodName(variation.topupMethodId ?? row.product.topupMethodId),
+      fields: methodFields(
+        variation.topupMethodId ?? row.product.topupMethodId,
+      ),
+      topupMethodName: methodName(
+        variation.topupMethodId ?? row.product.topupMethodId,
+      ),
     })),
-    fields: (row.product.fields ?? []) as ProductField[],
+    fields: methodFields(row.product.topupMethodId),
     topupMethodName: methodName(row.product.topupMethodId),
   };
 }
@@ -317,7 +331,12 @@ export async function getSearchIndex() {
     })
     .from(products)
     .innerJoin(games, eq(products.gameId, games.id))
-    .where(and(eq(products.status, "published"), eq(products.availability, "available")))
+    .where(
+      and(
+        eq(products.status, "published"),
+        eq(products.availability, "available"),
+      ),
+    )
     .orderBy(asc(products.name));
 
   const liveGames = await loadGameLiveness(db);
@@ -326,7 +345,12 @@ export async function getSearchIndex() {
       await db
         .select({ productId: variations.productId })
         .from(variations)
-        .where(and(eq(variations.status, "published"), eq(variations.availability, "available")))
+        .where(
+          and(
+            eq(variations.status, "published"),
+            eq(variations.availability, "available"),
+          ),
+        )
     ).map((row) => row.productId),
   );
 

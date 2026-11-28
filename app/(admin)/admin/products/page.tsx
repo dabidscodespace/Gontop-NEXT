@@ -15,6 +15,7 @@ import {
   Star,
 } from "lucide-react";
 
+import { ActionForm } from "@/components/action-form";
 import { BulkForm, SelectAll } from "@/components/admin/bulk-form";
 import { NoAccess } from "@/components/admin/no-access";
 import { ProductFilters } from "@/components/admin/product-filters";
@@ -25,6 +26,7 @@ import {
   btnPrimary,
   btnSecondary,
   Card,
+  labelCls,
   EmptyState,
   PageIdentity,
   Pagination,
@@ -33,11 +35,14 @@ import { getSession } from "@/lib/auth";
 import { availableLifecycleOps } from "@/lib/catalog-rules";
 import { formatBDT } from "@/lib/money";
 import { hasPermission } from "@/lib/permissions";
+import { isGroupGame } from "@/lib/game-groups";
 import { listCategoriesAdmin, listGamesAdmin, listProductsAdmin } from "@/lib/services/admin-catalog";
 import { cn } from "@/lib/utils";
 import {
+  createGameAction,
   bulkUpdateProductsAction,
   duplicateProductAction,
+  deleteProductAction,
   productLifecycleAction,
 } from "../actions";
 
@@ -77,11 +82,11 @@ const CATEGORY_ACTIONS = [
 type Params = {
   q?: string;
   game?: string;
-  variant?: string;
   category?: string;
+  featured?: string;
+  discount?: string;
   status?: string;
   availability?: string;
-  type?: string;
   sort?: string;
   dir?: string;
   page?: string;
@@ -110,11 +115,11 @@ export default async function AdminProductsPage({ searchParams }: { searchParams
     listProductsAdmin({
       search: params.q,
       gameId: params.game ? Number(params.game) : undefined,
-      variantId: params.variant ? Number(params.variant) : undefined,
       categoryId: params.category ? Number(params.category) : undefined,
       status: params.status,
       availability: params.availability,
-      type: params.type,
+      featured: params.featured,
+      discount: params.discount,
       sort: params.sort,
       dir: params.dir,
       page: params.page ? Number(params.page) : 1,
@@ -133,10 +138,8 @@ export default async function AdminProductsPage({ searchParams }: { searchParams
 
   const { summary } = result;
   const pageCount = Math.max(1, Math.ceil(result.total / result.pageSize));
-  const gameNames = new Map(games.map((game) => [game.id, game.name]));
-  const topLevelGames = games.filter((game) => !game.parentId);
-  const variantGames = games.filter((game) => game.parentId);
-  const assignableCategories = categories.filter((category) => category.layout === "products");
+  const topLevelGames = games.filter((game) => !game.parentId && !isGroupGame(game.name));
+  const assignableCategories = categories;
   const bulkActions = [...BULK_ACTIONS, ...(assignableCategories.length ? CATEGORY_ACTIONS : [])];
   const rangeStart = result.total === 0 ? 0 : (result.page - 1) * result.pageSize + 1;
   const rangeEnd = Math.min(result.total, result.page * result.pageSize);
@@ -171,6 +174,19 @@ export default async function AdminProductsPage({ searchParams }: { searchParams
         }
       />
 
+      <Card className="p-4">
+        <ActionForm action={createGameAction} submitLabel="Create game" className="flex flex-wrap items-end gap-3" buttonClassName="mt-0 h-10">
+          <label className="min-w-48 flex-1">
+            <span className={labelCls}>New game name</span>
+            <input name="name" required maxLength={120} placeholder="e.g. Mobile Legends Indonesia" className="h-10 w-full rounded-xl border border-gray-200 px-3 text-sm outline-none focus:border-accent-orange" />
+          </label>
+          <label className="min-w-48 flex-1">
+            <span className={labelCls}>Slug</span>
+            <input name="slug" required maxLength={120} placeholder="mobile-legends-indonesia" pattern="[a-z0-9]+(-[a-z0-9]+)*" className="h-10 w-full rounded-xl border border-gray-200 px-3 text-sm outline-none focus:border-accent-orange" />
+          </label>
+        </ActionForm>
+      </Card>
+
       <Card padded={false} className="overflow-hidden">
         <nav aria-label="Product state summary" className="grid grid-cols-2 divide-x divide-y divide-gray-100 sm:grid-cols-3 xl:grid-cols-6 xl:divide-y-0">
           {summaries.map(({ key, label, value, icon: Icon, href, active }) => (
@@ -198,10 +214,6 @@ export default async function AdminProductsPage({ searchParams }: { searchParams
       <ProductFilters
         values={params}
         games={topLevelGames.map((game) => ({ value: String(game.id), label: game.name }))}
-        variants={variantGames.map((game) => ({
-          value: String(game.id),
-          label: `${gameNames.get(game.parentId ?? 0) ?? "Game"} · ${game.region || game.name}`,
-        }))}
         categories={assignableCategories.map((category) => ({ value: String(category.id), label: category.name }))}
       />
 
@@ -377,6 +389,7 @@ function ProductActions({ product, ops }: { product: Awaited<ReturnType<typeof l
       {ops.includes("archive") && (
         <RowAction action={productLifecycleAction} fields={{ id: String(product.id), op: "archive" }} label="Archive" icon="archive" iconOnly confirm={`Archive "${product.name}"?`} className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50" />
       )}
+      <RowAction action={deleteProductAction} fields={{ id: String(product.id) }} label="Delete" icon="trash" iconOnly confirm={`Delete "${product.name}" permanently? This cannot be undone.`} className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50" />
     </div>
   );
 }

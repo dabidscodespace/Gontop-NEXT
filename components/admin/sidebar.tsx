@@ -19,6 +19,7 @@ import {
   Plus,
   Search,
   Settings,
+  ShieldCheck,
   Shield,
   ShoppingBag,
   Upload,
@@ -95,8 +96,8 @@ const NAV_GROUPS: NavGroup[] = [
       },
       {
         href: "/admin/topup-methods",
-        label: "Top-up methods",
-        description: "Customer account identifiers",
+        label: "Product ID fields",
+        description: "UID, server and login fields",
         icon: KeyRound,
         permission: "products.manage",
         keywords: "uid login player fields",
@@ -166,6 +167,14 @@ const NAV_GROUPS: NavGroup[] = [
         icon: Settings,
         permission: "settings.manage",
         keywords: "configuration preferences",
+      },
+      {
+        href: "/admin/game-verification",
+        label: "Game verification",
+        description: "Check game IDs before checkout",
+        icon: ShieldCheck,
+        permission: "settings.manage",
+        keywords: "uid player id verify validation lerha elitedias",
       },
       {
         href: "/admin/admins",
@@ -560,9 +569,6 @@ function QuickCreate({ admin }: { admin: SessionAdmin }) {
   const actions = [
     hasPermission(admin, "products.manage")
       ? { href: "/admin/products/new", label: "New product", icon: Package }
-      : null,
-    hasPermission(admin, "categories.manage")
-      ? { href: "/admin/categories?tab=popular&view=library", label: "New game", icon: Gamepad2 }
       : null,
     hasPermission(admin, "banners.manage")
       ? { href: "/admin/banners", label: "New banner", icon: ImageIcon }

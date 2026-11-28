@@ -13,13 +13,14 @@ import {
 import { newId } from "@/lib/crypto";
 import { getDb } from "@/lib/db";
 import { AppError, money, sameAmount } from "@/lib/money";
-import { getSettings } from "@/lib/settings";
+import { assertStoreOpen, getSettings } from "@/lib/settings";
 import { createCharge, paymentGatewayConfigured, verifyCharge } from "@/lib/uddoktapay";
 import { absoluteUrl } from "@/lib/urls";
 import { startProcessingAfterPayment } from "@/lib/services/orders";
 import { applyWalletEntry } from "@/lib/services/wallet";
 
 export async function initOrderGatewayPayment(orderId: number, userId: string) {
+  assertStoreOpen(await getSettings());
   if (!paymentGatewayConfigured()) {
     throw new AppError(
       "Online payments are not configured yet. Please use your wallet or try later.",
@@ -87,6 +88,7 @@ export async function initWalletDeposit(userId: string, requestedAmount: number)
   }
 
   const settings = await getSettings();
+  assertStoreOpen(settings);
   if (!settings.walletDepositsEnabled) {
     throw new AppError("Wallet deposits are currently disabled.", 409);
   }
@@ -109,8 +111,8 @@ export async function initWalletDeposit(userId: string, requestedAmount: number)
     email: user.email,
     amount,
     metadata: { user_id: userId, type: "wallet_deposit" },
-    redirectUrl: await absoluteUrl("/wallet"),
-    cancelUrl: await absoluteUrl("/wallet?deposit=cancelled"),
+    redirectUrl: await absoluteUrl("/account?tab=wallet"),
+    cancelUrl: await absoluteUrl("/account?tab=wallet&deposit=cancelled"),
     webhookUrl: await absoluteUrl("/api/webhooks/uddoktapay"),
   });
 

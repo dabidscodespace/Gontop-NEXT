@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { ProductCheckout } from "@/components/store/product-checkout";
 import { getSession } from "@/lib/auth";
+import { getStorefrontVerification } from "@/lib/services/game-verification";
 import { getSettings } from "@/lib/settings";
 import { getProductBySlug } from "@/lib/services/catalog";
 import { getWalletBalance } from "@/lib/services/wallet";
@@ -45,10 +46,12 @@ export default async function ProductPage({
 
   const [{ user }, settings] = await Promise.all([getSession(), getSettings()]);
   const balance = user ? await getWalletBalance(user.id) : 0;
+  const verification = await getStorefrontVerification(data.product.gameId);
 
   return (
     <div className="min-h-screen bg-accent-orange/10 text-white">
       <ProductCheckout
+        verification={verification}
         product={{
           id: data.product.id,
           name: data.product.name,
@@ -69,6 +72,9 @@ export default async function ProductPage({
           id: variation.id,
           name: variation.name,
           description: variation.description,
+          infoEnabled: variation.infoEnabled,
+          infoText: variation.infoText,
+          bannerText: variation.bannerText,
           price: variation.price,
           compareAtPrice: variation.compareAtPrice,
           image: variation.image,

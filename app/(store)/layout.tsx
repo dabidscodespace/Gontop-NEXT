@@ -1,27 +1,33 @@
 import { getSession } from "@/lib/auth";
-import { getSettings } from "@/lib/settings";
+import { getSettings, maintenanceCopy } from "@/lib/settings";
 import { getWalletBalance } from "@/lib/services/wallet";
 import { Header } from "@/components/store/header";
-import { MobileNav } from "@/components/store/mobile-nav";
 import { SiteFooter } from "@/components/store/footer";
+import { MaintenancePage } from "@/components/store/maintenance-page";
 
-export default async function StoreLayout({ children }: { children: React.ReactNode }) {
+export default async function StoreLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   const [{ user }, settings] = await Promise.all([getSession(), getSettings()]);
+  if (settings.maintenanceMode) {
+    return (
+      <MaintenancePage
+        comingSoon={settings.maintenanceKind === "coming_soon"}
+        copy={maintenanceCopy(settings)}
+        storeName={settings.storeName}
+        supportUrl={settings.supportUrl}
+      />
+    );
+  }
   const balance = user ? await getWalletBalance(user.id) : 0;
 
   return (
-    <div className="pb-24 md:pb-0">
+    <div className="min-h-screen bg-gradient-to-b from-orange-100/70 via-white to-white">
       <Header user={user} balance={balance} supportUrl={settings.supportUrl} />
-      {settings.maintenanceMode && (
-        <div className="bg-amber-100 px-3 py-2 text-center text-xs font-medium text-amber-800">
-          We are performing maintenance. Orders may take a little longer than usual.
-        </div>
-      )}
       <main>{children}</main>
       <SiteFooter />
-      <div className="block md:hidden">
-        <MobileNav />
-      </div>
     </div>
   );
 }

@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-import { LIFECYCLE_OPS, PRODUCT_STATUSES, PRODUCT_TYPES } from "@/lib/catalog-rules";
+import {
+  LIFECYCLE_OPS,
+  PRODUCT_STATUSES,
+  PRODUCT_TYPES,
+} from "@/lib/catalog-rules";
 
 export const lifecycleActionSchema = z.object({
   id: z.coerce.number().int().positive(),
@@ -27,7 +31,7 @@ export const registerSchema = z.object({
     .string()
     .trim()
     .max(20)
-    .regex(/^[0-9+\-\s()]*$/, "Enter a valid phone number.")
+    .regex(/^[0-9+\-\s()]*$/, "Enter a valid WhatsApp number.")
     .optional()
     .default(""),
   password: passwordSchema,
@@ -44,7 +48,7 @@ export const profileSchema = z.object({
     .string()
     .trim()
     .max(20)
-    .regex(/^[0-9+\-\s()]*$/, "Enter a valid phone number.")
+    .regex(/^[0-9+\-\s()]*$/, "Enter a valid WhatsApp number.")
     .optional()
     .default(""),
 });
@@ -61,7 +65,10 @@ export const checkoutItemSchema = z.object({
 
 export const checkoutSchema = z.object({
   productId: z.coerce.number().int().positive(),
-  items: z.array(checkoutItemSchema).min(1, "Select at least one package.").max(20),
+  items: z
+    .array(checkoutItemSchema)
+    .min(1, "Select at least one package.")
+    .max(20),
   playerFields: z.record(z.string(), z.string().max(300)).default({}),
   paymentType: z.enum(["wallet", "gateway", "hybrid"]),
   walletAmount: z.coerce.number().min(0).max(1_000_000).optional().default(0),
@@ -75,7 +82,16 @@ export const depositSchema = z.object({
 export const productFieldSchema = z.object({
   id: z.string().trim().min(1).max(60),
   label: z.string().trim().min(1).max(120),
-  type: z.enum(["text", "number", "email", "password", "tel", "select", "radio", "textarea"]),
+  type: z.enum([
+    "text",
+    "number",
+    "email",
+    "password",
+    "tel",
+    "select",
+    "radio",
+    "textarea",
+  ]),
   required: z.boolean().default(false),
   placeholder: z.string().trim().max(160).optional(),
   options: z
@@ -92,44 +108,78 @@ export const productFieldSchema = z.object({
  * Customer fields are keyed by id on checkout and stored by label on orders,
  * so both must be unique. Choice fields need at least one distinct option.
  */
-export const productFieldsSchema = z.array(productFieldSchema).max(20).superRefine((fields, ctx) => {
-  const ids = new Set<string>();
-  const labels = new Set<string>();
-  fields.forEach((field, index) => {
-    if (ids.has(field.id)) {
-      ctx.addIssue({ code: "custom", path: [index, "id"], message: `Field id "${field.id}" is used more than once.` });
-    }
-    ids.add(field.id);
-    const label = field.label.toLowerCase();
-    if (labels.has(label)) {
-      ctx.addIssue({ code: "custom", path: [index, "label"], message: `Field label "${field.label}" is used more than once.` });
-    }
-    labels.add(label);
-    if (field.type === "select" || field.type === "radio") {
-      const values = (field.options ?? []).map((option) => option.value);
-      if (values.length === 0) {
-        ctx.addIssue({ code: "custom", path: [index, "options"], message: `"${field.label}" needs at least one option.` });
-      } else if (new Set(values).size !== values.length) {
-        ctx.addIssue({ code: "custom", path: [index, "options"], message: `Options for "${field.label}" must be unique.` });
+export const productFieldsSchema = z
+  .array(productFieldSchema)
+  .max(20)
+  .superRefine((fields, ctx) => {
+    const ids = new Set<string>();
+    const labels = new Set<string>();
+    fields.forEach((field, index) => {
+      if (ids.has(field.id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [index, "id"],
+          message: `Field id "${field.id}" is used more than once.`,
+        });
       }
-    }
+      ids.add(field.id);
+      const label = field.label.toLowerCase();
+      if (labels.has(label)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [index, "label"],
+          message: `Field label "${field.label}" is used more than once.`,
+        });
+      }
+      labels.add(label);
+      if (field.type === "select" || field.type === "radio") {
+        const values = (field.options ?? []).map((option) => option.value);
+        if (values.length === 0) {
+          ctx.addIssue({
+            code: "custom",
+            path: [index, "options"],
+            message: `"${field.label}" needs at least one option.`,
+          });
+        } else if (new Set(values).size !== values.length) {
+          ctx.addIssue({
+            code: "custom",
+            path: [index, "options"],
+            message: `Options for "${field.label}" must be unique.`,
+          });
+        }
+      }
+    });
   });
-});
 
 /** An unchecked checkbox sends nothing, so a missing value means "off". */
-const enabledCheckbox = z.preprocess((value) => value === true || value === "true" || value === "on" || value === "1", z.boolean());
+const enabledCheckbox = z.preprocess(
+  (value) =>
+    value === true || value === "true" || value === "on" || value === "1",
+  z.boolean(),
+);
 
 export const productSchema = z.object({
   gameId: z.coerce.number().int().positive("Choose a game."),
+  /** Storefront header: banner backdrop and badges. Stored in `products.badges`. */
+  bannerImage: z.string().trim().max(500).optional().default(""),
+  badgeStaticIcon: z.string().trim().max(500).optional().default(""),
+  badgeStaticLabel: z.string().trim().max(80).optional().default(""),
+  badgeDeliveryIcon: z.string().trim().max(500).optional().default(""),
+  badgeDeliveryLabel: z.string().trim().max(80).optional().default(""),
+  badgeRegionIcon: z.string().trim().max(500).optional().default(""),
+  badgeRegionName: z.string().trim().max(80).optional().default(""),
   name: z.string().trim().min(2, "Enter a product name.").max(160),
   slug: z
     .string()
     .trim()
     .toLowerCase()
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug can only contain lowercase letters, numbers and dashes."),
+    .regex(
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+      "Slug can only contain lowercase letters, numbers and dashes.",
+    ),
   sku: z.string().trim().max(80).optional().default(""),
-  description: z.string().max(20000).optional().default(""),
-  shortDescription: z.string().max(500).optional().default(""),
+  description: z.string().max(60000).optional().default(""),
+  shortDescription: z.string().max(2000).optional().default(""),
   image: z.string().trim().max(500).optional().default(""),
   /** Derived from the packages on save (lowest package price). Submitted values are ignored. */
   price: z.coerce.number().min(0).max(1_000_000).optional().default(0),
@@ -139,11 +189,15 @@ export const productSchema = z.object({
   productType: z.enum(PRODUCT_TYPES).optional(),
   isFeatured: z.coerce.boolean().optional(),
   sortOrder: z.coerce.number().int().min(-9999).max(9999).default(0),
-  fields: productFieldsSchema.default([]),
   instructions: z.string().max(5000).optional().default(""),
-  topupMethodId: z.coerce.number().int().positive().nullable().optional().default(null),
-  fulfillmentNotes: z.string().max(2000).optional().default(""),
-  /** Product-layout categories this product appears in, with its position in each. */
+  topupMethodId: z.coerce
+    .number()
+    .int()
+    .positive()
+    .nullable()
+    .optional()
+    .default(null),
+  /** Categories this product appears in, with its position in each. */
   categories: z
     .array(
       z.object({
@@ -169,13 +223,19 @@ export const bulkProductActionSchema = z.object({
     "unfeature",
     "delete",
   ]),
-  ids: z.array(z.coerce.number().int().positive()).min(1, "Select at least one product.").max(200),
+  ids: z
+    .array(z.coerce.number().int().positive())
+    .min(1, "Select at least one product.")
+    .max(200),
 });
 
 export const bulkProductCategorySchema = z.object({
   mode: z.enum(["add", "remove"]),
   categoryId: z.coerce.number().int().positive("Choose a category."),
-  ids: z.array(z.coerce.number().int().positive()).min(1, "Select at least one product.").max(200),
+  ids: z
+    .array(z.coerce.number().int().positive())
+    .min(1, "Select at least one product.")
+    .max(200),
 });
 
 export const bulkVariationActionSchema = z.object({
@@ -193,7 +253,10 @@ export const bulkVariationActionSchema = z.object({
     "price_set",
     "price_change",
   ]),
-  ids: z.array(z.coerce.number().int().positive()).min(1, "Select at least one package.").max(200),
+  ids: z
+    .array(z.coerce.number().int().positive())
+    .min(1, "Select at least one package.")
+    .max(200),
   /** price_set: new price. price_change: percentage. */
   amount: z.coerce.number().min(0).max(1_000_000).optional(),
   direction: z.enum(["increase", "decrease"]).optional(),
@@ -209,6 +272,9 @@ export const variationSchema = z.object({
   name: z.string().trim().min(1, "Enter a package name.").max(160),
   sku: z.string().trim().max(80).optional().default(""),
   description: z.string().max(5000).optional().default(""),
+  infoEnabled: enabledCheckbox,
+  infoText: z.string().max(2000).optional().default(""),
+  bannerText: z.string().trim().max(60).optional().default(""),
   price: z.coerce.number().min(0).max(1_000_000),
   compareAtPrice: z.coerce.number().min(0).max(1_000_000).optional(),
   image: z.string().trim().max(500).optional().default(""),
@@ -217,9 +283,13 @@ export const variationSchema = z.object({
   sortOrder: z.coerce.number().int().min(-9999).max(9999).default(0),
   isActive: enabledCheckbox,
   /** null inherits the product's top-up method. */
-  topupMethodId: z.coerce.number().int().positive().nullable().optional().default(null),
-  /** null inherits the product's customer fields. */
-  fields: productFieldsSchema.nullable().optional().default(null),
+  topupMethodId: z.coerce
+    .number()
+    .int()
+    .positive()
+    .nullable()
+    .optional()
+    .default(null),
   status: z.enum(PRODUCT_STATUSES).optional(),
   /** datetime-local values ("YYYY-MM-DDTHH:mm"). Empty string means no bound. */
   saleStartsAt: z.string().trim().max(40).optional().default(""),
@@ -231,11 +301,15 @@ export const topupMethodSchema = z.object({
     .string()
     .trim()
     .toLowerCase()
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Key can only contain lowercase letters, numbers and dashes."),
+    .regex(
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+      "Key can only contain lowercase letters, numbers and dashes.",
+    ),
   name: z.string().trim().min(2, "Enter a method name.").max(80),
   description: z.string().trim().max(500).optional().default(""),
   sortOrder: z.coerce.number().int().min(-9999).max(9999).default(0),
   isActive: z.coerce.boolean().default(true),
+  fields: productFieldsSchema.default([]),
 });
 
 export const gameSchema = z.object({
@@ -261,18 +335,12 @@ export const gameSchema = z.object({
 
 export const categorySchema = z.object({
   name: z.string().trim().min(2, "Enter a category name.").max(80),
-  slug: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Invalid slug."),
   image: z.string().trim().max(500).optional().default(""),
+  subtitle: z.string().trim().max(120).optional().default(""),
   sortOrder: z.coerce.number().int().min(-9999).max(9999).default(0),
   isActive: z.boolean().default(true),
   showOnHome: z.boolean().default(true),
-  gameLimit: z.coerce.number().int().min(0).max(100).default(0),
-  layout: z.enum(["parent_games", "products"]).default("parent_games"),
-  gameIds: z.array(z.number().int().positive()).max(500).default([]),
+  showInPopular: z.boolean().default(false),
   productIds: z.array(z.number().int().positive()).max(2000).default([]),
 });
 

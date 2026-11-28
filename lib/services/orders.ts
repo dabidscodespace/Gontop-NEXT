@@ -32,9 +32,11 @@ import { getFulfillmentProvider, type FulfillmentProvider, type FulfillmentResul
 import { fulfillmentStatusFor, ORDER_STATUS_LABELS, ORDER_TRANSITIONS } from "@/lib/order-status";
 import { getDb, type Tx } from "@/lib/db";
 import { AppError, money, round2 } from "@/lib/money";
-import { getSettings } from "@/lib/settings";
+import { assertStoreOpen, getSettings } from "@/lib/settings";
 import type { checkoutSchema } from "@/lib/validation";
 import { assertProductBuyable, loadGameLiveness } from "@/lib/services/eligibility";
+import { packKeyFromName } from "@/lib/game-verification";
+import { verifyGameAccount } from "@/lib/services/game-verification";
 import { applyWalletEntry } from "@/lib/services/wallet";
 
 export type CheckoutInput = z.infer<typeof checkoutSchema>;
@@ -79,6 +81,7 @@ export async function recordStatus(
  */
 export async function createOrder(userId: string, input: CheckoutInput) {
   const settings = await getSettings();
+  assertStoreOpen(settings);
   const db = await getDb();
 
   const productRows = await db
@@ -113,28 +116,34 @@ export async function createOrder(userId: string, input: CheckoutInput) {
     );
   }
 
-  // Required customer fields come from the selected packages: each package uses
-  // its own fields when overridden, otherwise the product's. Fields are merged by
-  // id, so a mixed cart asks for everything its packages need.
   const selectedVariations = variationIds.map((id) => variationRows.find((v) => v.id === id)!);
-  const fieldsById = new Map<string, ProductField>();
-  for (const variation of selectedVariations) {
-    for (const field of variation.fields ?? found.product.fields ?? []) {
-      if (!fieldsById.has(field.id)) fieldsById.set(field.id, field);
-    }
-  }
   const methodIds = new Set(
     selectedVariations
       .map((variation) => variation.topupMethodId ?? found.product.topupMethodId)
       .filter((id): id is number => id !== null),
   );
   const methodNames = new Map<number, string>();
+  const methodFields = new Map<number, ProductField[]>();
   if (methodIds.size > 0) {
     const methodRows = await db
-      .select({ id: topupMethods.id, name: topupMethods.name })
+      .select({ id: topupMethods.id, name: topupMethods.name, fields: topupMethods.fields })
       .from(topupMethods)
       .where(inArray(topupMethods.id, [...methodIds]));
-    for (const row of methodRows) methodNames.set(row.id, row.name);
+    for (const row of methodRows) {
+      methodNames.set(row.id, row.name);
+      methodFields.set(row.id, row.fields as ProductField[]);
+    }
+  }
+
+  // Required customer fields come from the selected packages' top-up method (each
+  // package uses its own override, otherwise the product's). Fields are merged by
+  // id, so a mixed cart asks for everything its packages need.
+  const fieldsById = new Map<string, ProductField>();
+  for (const variation of selectedVariations) {
+    const methodId = variation.topupMethodId ?? found.product.topupMethodId;
+    for (const field of (methodId === null ? undefined : methodFields.get(methodId)) ?? []) {
+      if (!fieldsById.has(field.id)) fieldsById.set(field.id, field);
+    }
   }
 
   const playerFields: Record<string, string> = {};
@@ -149,6 +158,13 @@ export async function createOrder(userId: string, input: CheckoutInput) {
       }
     }
     if (value) playerFields[field.label] = value.slice(0, 300);
+  }
+
+  // Game UID verification (when enabled for this game). Throws to reject the order.
+  const verified = await verifyGameAccount(found.product.gameId, input.playerFields);
+  if (verified) {
+    playerFields["Verified Name"] = verified.username.slice(0, 300);
+    playerFields["Verified Region"] = verified.region.slice(0, 300);
   }
 
   let subtotal = 0;
@@ -170,6 +186,9 @@ export async function createOrder(userId: string, input: CheckoutInput) {
     }
     if (variation.stockStatus === "outofstock") {
       throw new AppError(`${variation.name} is out of stock.`, 409);
+    }
+    if (verified && verified.claimedPacks.includes(packKeyFromName(variation.name))) {
+      throw new AppError(`${variation.name} was already claimed by this account.`, 409);
     }
     if (variation.stockQuantity !== null && quantity > variation.stockQuantity) {
       throw new AppError(`Only ${variation.stockQuantity} of ${variation.name} left.`, 409);
@@ -522,6 +541,22 @@ export async function releaseOrderStock(tx: Tx, orderId: number) {
 /** A stuck in-progress attempt (e.g. a crash mid-call) can be reclaimed after this long. */
 const STALE_IN_PROGRESS_MS = 10 * 60 * 1000;
 
+/** Permanently deletes an order with its items, history, notes and payment records. Refunds block deletion. */
+export async function deleteOrderAdmin(orderId: number, adminId: string) {
+  const db = await getDb();
+  const [order] = await db.select({ id: orders.id }).from(orders).where(eq(orders.id, orderId)).limit(1);
+  if (!order) throw new AppError("Order not found.", 404);
+  const [refundRow] = await db.select({ total: count() }).from(refunds).where(eq(refunds.orderId, orderId));
+  if (Number(refundRow?.total ?? 0) > 0) {
+    throw new AppError("This order has refunds, so it cannot be deleted.", 409);
+  }
+  await db.transaction(async (tx) => {
+    await tx.delete(payments).where(eq(payments.orderId, orderId));
+    await tx.delete(orders).where(eq(orders.id, orderId));
+  });
+  return { adminId };
+}
+
 export async function updateOrderStatus(input: {
   orderId: number;
   status: OrderStatus;
@@ -564,19 +599,7 @@ async function applyOrderStatusChange(input: {
 
     if (order.status === input.status) return { order, changed: false };
 
-    const allowed = ORDER_TRANSITIONS[order.status] ?? [];
-    if (!allowed.includes(input.status)) {
-      throw new AppError(
-        `Cannot change an order from ${ORDER_STATUS_LABELS[order.status]} to ${ORDER_STATUS_LABELS[input.status]}.`,
-        409,
-      );
-    }
-
-    if (input.status === "processing" || input.status === "completed") {
-      if (!order.paidAt) {
-        throw new AppError("This order has not been paid yet.", 409);
-      }
-    }
+    // Admin status changes are unrestricted: any status may be set directly.
 
     const [updated] = await tx
       .update(orders)
@@ -1026,4 +1049,131 @@ export async function saveDeliveryMessage(orderId: number, message: string) {
 export async function listOrderRefunds(orderId: number) {
   const db = await getDb();
   return db.select().from(refunds).where(eq(refunds.orderId, orderId)).orderBy(desc(refunds.createdAt));
+}
+
+/* ------------------------------------------------------------------ */
+/* Customer-safe order view (detail page + live polling)               */
+/* ------------------------------------------------------------------ */
+
+export type CustomerOrderView = {
+  publicId: string;
+  orderNumber: number;
+  status: OrderStatus;
+  paymentStatus: OrderPaymentStatus;
+  fulfillmentStatus: OrderFulfillmentStatus;
+  createdAt: string;
+  updatedAt: string;
+  paidAt: string | null;
+  completedAt: string | null;
+  subtotal: string;
+  discount: string;
+  total: string;
+  walletAmount: string;
+  gatewayAmount: string;
+  paymentMethod: string;
+  customerNote: string;
+  deliveryMessage: string;
+  playerFields: Record<string, string>;
+  items: {
+    id: number;
+    productName: string;
+    variationName: string;
+    sku: string | null;
+    image: string | null;
+    unitPrice: string;
+    quantity: number;
+    lineTotal: string;
+  }[];
+  /** Customer-visible history only. Internal notes and actor details are omitted. */
+  history: { id: number; toStatus: OrderStatus; createdAt: string; note: string }[];
+  notes: { id: number; content: string; createdAt: string }[];
+  refunds: {
+    id: string;
+    amount: string;
+    method: "wallet" | "gateway";
+    status: "pending" | "completed" | "failed";
+    reason: string;
+    createdAt: string;
+  }[];
+  gatewayStatus: string | null;
+  gatewayTransactionId: string | null;
+  /** Latest fulfillment outcome only. Raw provider messages are internal. */
+  fulfillmentOutcome: string | null;
+};
+
+export async function getCustomerOrderView(publicId: string, userId: string): Promise<CustomerOrderView | null> {
+  const data = await getOrderWithDetails(publicId);
+  if (!data || data.order.userId !== userId) return null;
+
+  const { order, items, history, payments: orderPayments, visibleNotes, attempts } = data;
+  const db = await getDb();
+  const orderRefunds = await db
+    .select()
+    .from(refunds)
+    .where(eq(refunds.orderId, order.id))
+    .orderBy(asc(refunds.createdAt));
+  const gatewayPayment = orderPayments.find((payment) => payment.gateway === "uddoktapay");
+
+  return {
+    publicId: order.publicId,
+    orderNumber: order.orderNumber,
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    fulfillmentStatus: order.fulfillmentStatus,
+    createdAt: order.createdAt.toISOString(),
+    updatedAt: order.updatedAt.toISOString(),
+    paidAt: order.paidAt?.toISOString() ?? null,
+    completedAt: order.completedAt?.toISOString() ?? null,
+    subtotal: order.subtotal,
+    discount: order.discount,
+    total: order.total,
+    walletAmount: order.walletAmount,
+    gatewayAmount: order.gatewayAmount,
+    paymentMethod: order.paymentMethod,
+    customerNote: order.customerNote,
+    deliveryMessage: order.deliveryMessage,
+    playerFields: order.playerFields,
+    items: items.map((item) => ({
+      id: item.id,
+      productName: item.productName,
+      variationName: item.variationName,
+      sku: item.sku,
+      image: item.image,
+      unitPrice: item.unitPrice,
+      quantity: item.quantity,
+      lineTotal: item.lineTotal,
+    })),
+    history: history.map((entry) => ({
+      id: entry.id,
+      toStatus: entry.toStatus as OrderStatus,
+      createdAt: entry.createdAt.toISOString(),
+      note: entry.customerVisible ? entry.note : "",
+    })),
+    notes: visibleNotes.map((note) => ({
+      id: note.id,
+      content: note.content,
+      createdAt: note.createdAt.toISOString(),
+    })),
+    refunds: orderRefunds.map((refund) => ({
+      id: refund.id,
+      amount: refund.amount,
+      method: refund.method,
+      status: refund.status,
+      reason: refund.reason,
+      createdAt: refund.createdAt.toISOString(),
+    })),
+    gatewayStatus: gatewayPayment?.status ?? null,
+    gatewayTransactionId: gatewayPayment?.transactionId ?? null,
+    fulfillmentOutcome: attempts[0]?.outcome ?? null,
+  };
+}
+
+/** Lifetime amount the customer has paid across all of their orders. */
+export async function getLifetimeSpend(userId: string) {
+  const db = await getDb();
+  const [row] = await db
+    .select({ total: sql<string>`coalesce(sum(${orders.total}), 0)` })
+    .from(orders)
+    .where(and(eq(orders.userId, userId), eq(orders.paymentStatus, "paid")));
+  return Number(row?.total ?? 0);
 }

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Gamepad2, XCircle } from "lucide-react";
+import { Gamepad2 } from "lucide-react";
 
 import type { HomeCard } from "@/lib/services/catalog";
 
@@ -7,7 +7,13 @@ import type { HomeCard } from "@/lib/services/catalog";
  * Original product card. With `onOpen` it renders as a button (used for Popular Games parents
  * with regional variants); otherwise it is a link to the product page.
  */
-export function ProductCard({ product, onOpen }: { product: HomeCard; onOpen?: () => void }) {
+export function ProductCard({
+  product,
+  onOpen,
+}: {
+  product: HomeCard;
+  onOpen?: () => void;
+}) {
   const isOut =
     product.stockStatus === "outofstock" || product.stockQuantity === 0;
 
@@ -26,12 +32,17 @@ export function ProductCard({ product, onOpen }: { product: HomeCard; onOpen?: (
       )}
 
       {isOut && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-white/90">
-          <XCircle className="mb-1 h-6 w-6 animate-pulse text-red-500" />
-          <span className="text-xs font-semibold uppercase tracking-widest text-red-600">
-            Stock Out
-          </span>
+        <div className="pointer-events-none absolute right-0 top-0 z-20 h-20 w-20 overflow-hidden">
+          <div className="absolute -right-9 top-5 w-36 rotate-45 bg-red-600 py-1 text-center text-[10px] font-black uppercase tracking-widest text-white shadow-md">
+            Sold out
+          </div>
         </div>
+      )}
+
+      {product.highlight && (
+        <span className="absolute left-0 top-0 z-10 rounded-br-lg rounded-tl-2xl bg-red-600 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white shadow-sm">
+          {product.highlight}
+        </span>
       )}
 
       <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-gray-100">
@@ -50,12 +61,20 @@ export function ProductCard({ product, onOpen }: { product: HomeCard; onOpen?: (
             <Gamepad2 className="h-10 w-10 text-gray-400" />
           </div>
         )}
+        {product.productCount !== undefined && (
+          <span className="absolute bottom-2 right-2 z-10 rounded-full bg-black/80 px-2 py-0.5 text-[10px] font-bold text-white shadow-sm">
+            {product.productCount}{" "}
+            {product.productCount === 1 ? "product" : "products"}
+          </span>
+        )}
       </div>
 
       <div className="mt-3 flex h-8 items-center justify-center text-center">
         <p
           className={`line-clamp-2 text-xs font-semibold transition-colors duration-300 md:text-sm ${
-            isOut ? "text-gray-400" : "text-black group-hover:text-accent-orange"
+            isOut
+              ? "text-gray-400"
+              : "text-gray-800 group-hover:text-accent-orange"
           }`}
         >
           {product.name}
@@ -73,7 +92,11 @@ export function ProductCard({ product, onOpen }: { product: HomeCard; onOpen?: (
   }
 
   return (
-    <Link href={isOut ? "#" : product.href} aria-disabled={isOut} className={className}>
+    <Link
+      href={isOut ? "#" : product.href}
+      aria-disabled={isOut}
+      className={className}
+    >
       {body}
     </Link>
   );
@@ -83,19 +106,33 @@ export function ProductCard({ product, onOpen }: { product: HomeCard; onOpen?: (
 export function ProductGrid({
   products,
   onOpen,
+  collapse,
 }: {
   products: HomeCard[];
   onOpen?: (product: HomeCard) => void;
+  /** Hide cards past these counts (mobile / desktop) until `expanded`. */
+  collapse?: { mobile: number; desktop: number; expanded: boolean };
 }) {
   return (
-    <div className="grid grid-cols-3 items-stretch gap-3 md:grid-cols-4 md:gap-6 lg:grid-cols-5">
-      {products.map((product) => (
-        <ProductCard
-          key={product.id}
-          product={product}
-          onOpen={product.variants?.length && onOpen ? () => onOpen(product) : undefined}
-        />
-      ))}
+    <div className="grid grid-cols-3 items-stretch gap-3 md:grid-cols-4 md:gap-6 lg:grid-cols-6">
+      {products.map((product, index) => {
+        const visibility =
+          collapse && !collapse.expanded
+            ? index >= collapse.desktop
+              ? "hidden"
+              : index >= collapse.mobile
+                ? "hidden md:flex"
+                : "flex"
+            : "flex";
+        return (
+          <div key={product.id} className={`${visibility} min-w-0`}>
+            <ProductCard
+              product={product}
+              onOpen={onOpen ? () => onOpen(product) : undefined}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }

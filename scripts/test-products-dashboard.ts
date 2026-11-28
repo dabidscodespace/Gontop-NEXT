@@ -159,8 +159,6 @@ async function main() {
   check("type filter returns only variable products", variable.rows.length === 1 && variable.rows[0].id === draftNoImage.id);
   const byParentGame = await adminCatalog.listProductsAdmin({ gameId: parentGame.id, search: tag, pageSize: 100 });
   check("game filter includes products on regional variants", byParentGame.rows.some((row) => row.id === draftReady.id));
-  const byVariant = await adminCatalog.listProductsAdmin({ variantId: variant.id, search: tag, pageSize: 100 });
-  check("variant filter returns only that variant's products", byVariant.rows.length === 1 && byVariant.rows[0].id === draftReady.id);
   await db.insert(schema.categoryProducts).values({ categoryId: productsCategory.id, productId: live.id, sortOrder: 0 });
   const byCategory = await adminCatalog.listProductsAdmin({ categoryId: productsCategory.id, search: tag, pageSize: 100 });
   check("category filter returns only linked products", byCategory.rows.length === 1 && byCategory.rows[0].id === live.id);

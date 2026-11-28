@@ -12,7 +12,13 @@ type SearchResult = {
   gameName: string;
 };
 
-export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function SearchDialog({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -38,9 +44,12 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
     const timer = window.setTimeout(async () => {
       setLoading(true);
       try {
-        const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`, {
-          signal: controller.signal,
-        });
+        const response = await fetch(
+          `/api/search?q=${encodeURIComponent(query)}`,
+          {
+            signal: controller.signal,
+          },
+        );
         const data = await response.json();
         if (response.ok) setResults(data.results ?? []);
       } catch (error) {
@@ -61,33 +70,45 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[1000] flex items-start justify-center bg-black/50 px-3 pt-16 backdrop-blur-sm sm:pt-24">
-      <div className="animate-fade-in w-full max-w-xl overflow-hidden rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-center gap-3 border-b border-gray-100 px-4 py-3">
-          <Search className="h-5 w-5 shrink-0 text-gray-400" />
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search games and top-ups..."
-            className="h-9 min-w-0 flex-1 text-sm text-gray-800 outline-none placeholder:text-gray-400"
-          />
-          {loading && <Loader2 className="h-4 w-4 animate-spin text-orange-500" />}
+    <div className="fixed inset-0 z-[1000] flex items-start justify-center bg-black/60 px-3 pt-16 sm:pt-24">
+      <div className="animate-fade-in flex max-h-[75vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl shadow-black/50">
+        <div className="flex items-center gap-3 border-b border-gray-200 px-4 py-3">
+          <div className="flex h-10 flex-1 items-center gap-2.5 rounded-xl border border-gray-200 bg-gray-50 px-3 focus-within:border-accent-orange">
+            <Search className="h-4 w-4 shrink-0 text-gray-400" />
+            <input
+              ref={inputRef}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search games and top-ups…"
+              className="h-full min-w-0 flex-1 bg-transparent text-sm text-gray-900 outline-none placeholder:text-gray-400"
+            />
+            {loading && (
+              <Loader2 className="h-4 w-4 animate-spin text-accent-orange" />
+            )}
+          </div>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close search"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-gray-200 bg-gray-50 text-gray-500 transition hover:border-accent-orange hover:text-accent-orange"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="max-h-[60vh] overflow-y-auto p-2">
+        <div className="min-h-[180px] flex-1 overflow-y-auto p-2">
           {results.length === 0 ? (
-            <div className="py-10 text-center">
-              <Gamepad2 className="mx-auto h-8 w-8 text-gray-300" />
-              <p className="mt-2 text-sm text-gray-500">
-                {query ? "No games match your search." : "Start typing to find a game."}
+            <div className="flex flex-col items-center py-12 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-50 text-accent-orange">
+                <Gamepad2 className="h-6 w-6" />
+              </div>
+              <p className="mt-3 text-sm font-semibold text-gray-900">
+                {query ? "No games match your search" : "Find your game"}
+              </p>
+              <p className="mt-1 text-xs text-gray-500">
+                {query
+                  ? "Try a different name."
+                  : "Start typing to search games and top-ups."}
               </p>
             </div>
           ) : (
@@ -96,22 +117,47 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
                 key={result.id}
                 href={`/product/${result.slug}`}
                 onClick={onClose}
-                className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-orange-50"
+                className="group flex items-center gap-3 rounded-xl px-3 py-2.5 transition hover:bg-orange-50"
               >
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gray-100">
                   {result.image ? (
-                    <img src={result.image} alt={result.name} className="h-full w-full object-cover" />
+                    <img
+                      src={result.image}
+                      alt={result.name}
+                      className="h-full w-full object-cover"
+                    />
                   ) : (
                     <Gamepad2 className="h-5 w-5 text-gray-400" />
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-gray-800">{result.name}</p>
-                  <p className="text-xs text-gray-500">{result.gameName}</p>
+                  <p className="truncate text-sm font-semibold text-gray-900 group-hover:text-accent-orange">
+                    {result.name}
+                  </p>
+                  <p className="truncate text-xs text-gray-500">
+                    {result.gameName}
+                  </p>
                 </div>
+                <span className="text-xs font-bold text-accent-orange opacity-0 transition group-hover:opacity-100">
+                  Open →
+                </span>
               </Link>
             ))
           )}
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t-2 border-accent-orange bg-[#17171a] px-4 py-3">
+          <span className="text-[11px] font-semibold text-gray-400">
+            Press{" "}
+            <kbd className="rounded border border-white/15 bg-white/5 px-1 py-px font-sans text-gray-300">
+              Esc
+            </kbd>{" "}
+            to close
+          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-white">Powered by</span>
+            <img src="/logo.png" alt="GONTOP" className="h-7 w-auto" />
+          </div>
         </div>
       </div>
     </div>

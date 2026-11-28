@@ -68,10 +68,17 @@ async function createDb(): Promise<DB> {
 export async function getDb(): Promise<DB> {
   if (store.db) return store.db;
   if (!store.init) {
-    store.init = createDb().then((db) => {
-      store.db = db;
-      return db;
-    });
+    store.init = createDb().then(
+      (db) => {
+        store.db = db;
+        return db;
+      },
+      (error: unknown) => {
+        // Don't cache a failed initialization; allow the next request to retry.
+        store.init = undefined;
+        throw error;
+      },
+    );
   }
   return store.init;
 }
