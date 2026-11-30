@@ -1,11 +1,16 @@
 import { BannerCarousel } from "@/components/store/banner-carousel";
 import { CategoryShowcase } from "@/components/store/category-showcase";
 import { getStorefront } from "@/lib/services/catalog";
+import { getSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const { banners, categories } = await getStorefront();
+  const [{ banners, categories, heroProducts }, settings] = await Promise.all([
+    getStorefront(),
+    getSettings(),
+  ]);
+  const firstCategory = categories.find((category) => category.items.length > 0);
 
   return (
     <>
@@ -15,23 +20,23 @@ export default async function HomePage() {
         aria-label="Promotions"
       >
         <div className="mx-auto max-w-6xl px-3">
-          {banners.length > 0 ? (
-            <BannerCarousel
-              banners={banners.map((banner) => ({
-                id: banner.id,
-                title: banner.title,
-                description: banner.description,
-                image: banner.image,
-                link: banner.link,
-              }))}
-            />
-          ) : (
-            <img
-              src="/assets/banner.avif"
-              alt="GONTOP game top-ups"
-              className="w-full rounded-xl object-contain"
-            />
-          )}
+          <BannerCarousel
+            storeName={settings.storeName}
+            catalogueHref={firstCategory ? `#category-${firstCategory.slug}` : "#catalogue"}
+            products={heroProducts.map((product) => ({
+              id: product.id,
+              name: product.name,
+              image: product.image,
+              href: product.href,
+            }))}
+            banners={banners.map((banner) => ({
+              id: banner.id,
+              title: banner.title,
+              description: banner.description,
+              image: banner.image,
+              link: banner.link,
+            }))}
+          />
         </div>
       </section>
 

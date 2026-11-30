@@ -48,7 +48,7 @@ export function CategoryShowcase({ categories }: { categories: StoreCategory[] }
 
   if (visible.length === 0) {
     return (
-      <section className="bg-cover bg-center bg-repeat-y" style={sectionBg}>
+      <section id="catalogue" className="scroll-mt-24 bg-cover bg-center bg-repeat-y" style={sectionBg}>
         <div className="mx-auto max-w-6xl px-3">
           <div className="py-6 lg:py-8">
             <div className="rounded-2xl border border-dashed border-gray-300 bg-white/70 py-16 text-center">
@@ -65,7 +65,7 @@ export function CategoryShowcase({ categories }: { categories: StoreCategory[] }
 
   return (
     <>
-      <nav className="sticky top-16 z-40 bg-cover bg-center bg-repeat-y py-1" style={sectionBg}>
+      <nav id="catalogue" className="sticky top-16 z-40 scroll-mt-24 bg-cover bg-center bg-repeat-y py-1" style={sectionBg}>
         <div className="mx-auto max-w-6xl overflow-hidden px-3">
           <div ref={navRef} className="no-scrollbar flex gap-3 overflow-x-auto">
             {visible.map((category) => {

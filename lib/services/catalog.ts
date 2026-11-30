@@ -191,6 +191,10 @@ async function loadStorefront() {
     };
   });
 
+  const heroProducts = [...buyableProducts.values()]
+    .filter((product) => Boolean(product.image))
+    .map(productCard);
+
   return {
     banners: bannerRows.map((banner) => ({
       id: banner.id,
@@ -199,6 +203,7 @@ async function loadStorefront() {
       image: banner.image,
       link: banner.link,
     })),
+    heroProducts,
     categories: homeCategories,
   };
 }
