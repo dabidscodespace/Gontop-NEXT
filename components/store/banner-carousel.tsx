@@ -122,17 +122,27 @@ export function BannerCarousel({
 
           {banners.map((banner, bannerIndex) => {
             const image = (
-              <img
-                src={banner.image}
-                alt={banner.title || `${storeName} promotion`}
-                className="h-full w-full object-cover"
-                loading={bannerIndex === 0 ? "eager" : "lazy"}
-                decoding="async"
-              />
+              <>
+                <img
+                  src={banner.image}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-xl md:hidden"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <img
+                  src={banner.image}
+                  alt={banner.title || `${storeName} promotion`}
+                  className="relative h-full w-full object-contain md:object-cover"
+                  loading={bannerIndex === 0 ? "eager" : "lazy"}
+                  decoding="async"
+                />
+              </>
             );
 
             return (
-              <div key={banner.id} className="relative min-h-[300px] w-full shrink-0 overflow-hidden sm:aspect-[3/1] sm:min-h-0">
+              <div key={banner.id} className="relative h-[540px] w-full shrink-0 overflow-hidden bg-[#151515] sm:h-[340px] md:h-[320px] lg:h-[360px] xl:h-[380px]">
                 {banner.link ? (
                   banner.link.startsWith("http") ? (
                     <a href={banner.link} target="_blank" rel="noreferrer" className="block h-full w-full">
@@ -185,28 +195,28 @@ function BrandSlide({
   catalogueHref: string;
 }) {
   return (
-    <section className="relative min-h-[300px] w-full shrink-0 overflow-hidden bg-[#151515] text-white sm:aspect-[3/1] sm:min-h-0" aria-label={`${storeName} game top-up store`}>
+    <section className="relative h-[540px] w-full shrink-0 overflow-hidden bg-[#151515] text-white sm:h-[340px] md:h-[320px] lg:h-[360px] xl:h-[380px]" aria-label={`${storeName} game top-up store`}>
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_78%_45%,rgba(249,96,0,.28),transparent_34%),radial-gradient(circle_at_8%_110%,rgba(255,180,70,.16),transparent_40%)]" />
       <div className="pointer-events-none absolute -right-16 -top-32 h-80 w-80 rounded-full border-[56px] border-orange-500/10" />
       <div className="pointer-events-none absolute inset-0 opacity-[0.055] [background-image:linear-gradient(rgba(255,255,255,.8)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.8)_1px,transparent_1px)] [background-size:32px_32px]" />
       <div className="pointer-events-none absolute -bottom-20 left-[44%] h-40 w-40 rotate-45 bg-orange-500/15 blur-3xl" />
 
-      <div className="relative grid min-h-[300px] grid-cols-[minmax(0,.9fr)_minmax(0,1.1fr)] items-center gap-2 px-5 py-5 sm:absolute sm:inset-0 sm:min-h-0 sm:gap-7 sm:px-10 sm:py-7 lg:px-14">
-        <div className="min-w-0">
-          <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 backdrop-blur-sm">
+      <div className="relative grid h-full grid-cols-1 content-center gap-5 px-5 py-6 sm:grid-cols-[minmax(0,.9fr)_minmax(0,1.1fr)] sm:items-center sm:gap-5 sm:px-8 sm:py-6 md:gap-7 md:px-10 lg:px-14">
+        <div className="min-w-0 text-center sm:text-left">
+          <div className="mx-auto inline-flex max-w-full items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 backdrop-blur-sm sm:mx-0">
             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-yellow-300 to-orange-600 text-[#151515]"><Sparkles className="h-2.5 w-2.5" /></span>
             <span className="truncate text-[8px] font-black uppercase tracking-[0.2em] text-white/65 sm:text-[10px]">{storeName} digital game store</span>
           </div>
 
-          <h1 className="mt-3 break-words text-[1.65rem] font-black leading-[0.98] tracking-[-0.045em] text-white sm:mt-4 sm:text-4xl lg:text-5xl">
+          <h1 className="mt-3 break-words text-[2rem] font-black leading-[0.98] tracking-[-0.045em] text-white sm:mt-4 sm:text-4xl md:text-[2.4rem] lg:text-5xl">
             <span className="bg-gradient-to-r from-yellow-300 via-orange-400 to-orange-500 bg-clip-text text-transparent">{storeName}</span>
             <span className="block">Play more. Wait less.</span>
           </h1>
-          <p className="mt-3 max-w-md text-[10px] font-medium leading-relaxed text-white/55 sm:text-sm">
+          <p className="mx-auto mt-3 max-w-md text-xs font-medium leading-relaxed text-white/55 sm:mx-0 sm:text-sm">
             Top up the games you love with a fast, secure and straightforward local checkout.
           </p>
 
-          <div className="mt-3 hidden flex-wrap gap-x-3 gap-y-1.5 text-[10px] font-bold text-white/55 sm:flex lg:mt-4">
+          <div className="mt-3 hidden flex-wrap gap-x-3 gap-y-1.5 text-[10px] font-bold text-white/55 sm:flex sm:justify-start lg:mt-4">
             <span className="inline-flex items-center gap-1.5"><Zap className="h-3 w-3 text-orange-400" /> Fast delivery</span>
             <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3 w-3 text-orange-400" /> Secure checkout</span>
             <span className="inline-flex items-center gap-1.5"><CheckCircle2 className="h-3 w-3 text-orange-400" /> Clear order tracking</span>
@@ -217,7 +227,7 @@ function BrandSlide({
           </Link>
         </div>
 
-        <div className="relative min-w-0 px-1 sm:px-3 lg:px-6">
+        <div className="relative mx-auto w-full max-w-[340px] min-w-0 px-2 sm:max-w-none sm:px-3 lg:px-6">
           <div className="pointer-events-none absolute inset-1/4 rounded-full bg-orange-500/25 blur-3xl" />
           <div className="relative grid grid-cols-3 gap-1.5 sm:gap-3">
             {Array.from({ length: PRODUCT_SLOTS }, (_, slot) => {
