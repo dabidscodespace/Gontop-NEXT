@@ -293,3 +293,14 @@ body:has(.dark) {
 .store-pattern { background-image: url("/swiper_bg.svg"); }
 .dark .store-pattern { background-image: none; }
 .dark .bg-orange-50 { background-color: rgb(249 96 0 / 0.15); }
+
+/* Homepage banner carousel: active slide width and gap between slides. */
+.banner-track {
+  --slide-w: min(86vw, 72rem);
+  --slide-gap: 1.5rem;
+}
+@media (min-width: 768px) {
+  .banner-track {
+    --slide-w: min(62vw, 72rem);
+  }
+}

@@ -7,9 +7,15 @@ import { adminUsers, orderNotes, users } from "@/db/schema";
 import { audit, requireAdmin } from "@/lib/auth";
 import type { FormState } from "@/lib/action-types";
 import { friendlyError } from "@/lib/api";
+import { announcementSchema, type Announcement } from "@/lib/announcements";
+import { newId } from "@/lib/crypto";
 import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/money";
-import { getSettings, saveSettings, type StoreSettings } from "@/lib/settings";
+import {
+  getSettings,
+  saveSettings,
+  type StoreSettings,
+} from "@/lib/settings";
 import { gameVerificationConfigSchema } from "@/lib/game-verification";
 import {
   saveGameVerificationConfig,
@@ -67,6 +73,7 @@ import {
   saveGame,
 } from "@/lib/services/admin-catalog";
 import { adminAdjustWallet } from "@/lib/services/wallet";
+import { getAnnouncements, saveAnnouncements } from "@/lib/services/announcements";
 import {
   refundOrder,
   resolvePendingGatewayRefund,
@@ -678,6 +685,104 @@ export async function deleteBannerAction(
     revalidatePath("/");
     updateTag("storefront");
     return { ok: true, message: "Banner deleted." };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Announcements (pop-ups)                                           */
+/* ------------------------------------------------------------------ */
+
+function announcementFromForm(formData: FormData) {
+  const target = String(formData.get("target") ?? "homepage");
+  return announcementSchema.parse({
+    name: String(formData.get("name") ?? ""),
+    enabled: bool(formData, "enabled"),
+    target,
+    productIds:
+      target === "selected_products"
+        ? formData.getAll("productIds").map(Number)
+        : [],
+    title: String(formData.get("title") ?? ""),
+    body: String(formData.get("body") ?? ""),
+    buttonLabel: String(formData.get("buttonLabel") ?? ""),
+    buttonUrl: String(formData.get("buttonUrl") ?? ""),
+  });
+}
+
+function revalidateAnnouncements() {
+  revalidatePath("/admin/announcements");
+  revalidatePath("/");
+}
+
+export async function saveAnnouncementAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  return safe(async () => {
+    const admin = await requireAdmin("announcements.manage");
+    const input = announcementFromForm(formData);
+    const existingId = String(formData.get("id") ?? "").trim();
+    const items = await getAnnouncements();
+    if (existingId && !items.some((item) => item.id === existingId)) {
+      throw new AppError("Announcement not found.", 404);
+    }
+
+    const id = existingId || newId();
+    const item: Announcement = { ...input, id };
+    const next = existingId
+      ? items.map((entry) => (entry.id === id ? item : entry))
+      : [...items, item];
+    await saveAnnouncements(next);
+    await audit(
+      admin.id,
+      existingId ? "announcement.update" : "announcement.create",
+      "announcement",
+      id,
+    );
+    revalidateAnnouncements();
+    return {
+      ok: true,
+      message: existingId ? "Announcement updated." : "Announcement created.",
+      redirectTo: existingId ? undefined : `/admin/announcements?edit=${id}`,
+    };
+  });
+}
+
+export async function toggleAnnouncementAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  return safe(async () => {
+    const admin = await requireAdmin("announcements.manage");
+    const id = String(formData.get("id") ?? "");
+    const items = await getAnnouncements();
+    const target = items.find((item) => item.id === id);
+    if (!target) throw new AppError("Announcement not found.", 404);
+    const enabled = !target.enabled;
+    await saveAnnouncements(
+      items.map((item) => (item.id === id ? { ...item, enabled } : item)),
+    );
+    await audit(admin.id, "announcement.toggle", "announcement", id, { enabled });
+    revalidateAnnouncements();
+    return { ok: true, message: enabled ? "Announcement is live." : "Announcement hidden." };
+  });
+}
+
+export async function deleteAnnouncementAction(
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  return safe(async () => {
+    const admin = await requireAdmin("announcements.manage");
+    const id = String(formData.get("id") ?? "");
+    const items = await getAnnouncements();
+    if (!items.some((item) => item.id === id)) {
+      throw new AppError("Announcement not found.", 404);
+    }
+    await saveAnnouncements(items.filter((item) => item.id !== id));
+    await audit(admin.id, "announcement.delete", "announcement", id);
+    revalidateAnnouncements();
+    return { ok: true, message: "Announcement deleted." };
   });
 }
 

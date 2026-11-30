@@ -50,6 +50,18 @@ export function newOrderPublicId() {
     .toUpperCase()}`;
 }
 
+/**
+ * Next order number: MAX+1 under a transaction-scoped lock. A sequence would burn a
+ * number on every rolled-back attempt and leave gaps. Call inside the insert's transaction.
+ */
+export async function nextOrderNumber(tx: Tx) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('order-number'))`);
+  const [row] = await tx
+    .select({ max: sql<number>`coalesce(max(${orders.orderNumber}), 0)` })
+    .from(orders);
+  return Number(row.max) + 1;
+}
+
 export async function recordStatus(
   tx: Tx,
   input: {
@@ -287,6 +299,7 @@ export async function createOrder(userId: string, input: CheckoutInput) {
       .insert(orders)
       .values({
         publicId,
+        orderNumber: await nextOrderNumber(tx),
         userId,
         status,
         paymentStatus: gatewayPortion === 0 ? "paid" : "pending",
@@ -309,7 +322,7 @@ export async function createOrder(userId: string, input: CheckoutInput) {
         userId,
         amount: -walletPortion,
         type: "order_payment",
-        description: `Payment for order ${publicId}`,
+        description: `Payment for order #${order.orderNumber}`,
         referenceType: "order",
         referenceId: publicId,
         idempotent: true,
@@ -338,7 +351,7 @@ export async function createOrder(userId: string, input: CheckoutInput) {
         topupMethod:
           methodNames.get(line.variation.topupMethodId ?? found.product.topupMethodId ?? -1) ?? "",
         sku: line.variation.sku,
-        image: line.variation.image ?? found.product.image,
+        image: line.variation.image || found.product.image || null,
         unitPrice: money(line.unitPrice).toFixed(2),
         quantity: line.quantity,
         lineTotal: line.lineTotal.toFixed(2),
@@ -373,6 +386,28 @@ export async function createOrder(userId: string, input: CheckoutInput) {
   return result;
 }
 
+/**
+ * Returns the G Coin portion of an order that was never paid at the gateway.
+ * Every path that cancels or fails an unpaid order calls this, so the money
+ * comes back however the order ended. The reference key makes it idempotent.
+ * Paid orders are refunded through the refund workflow instead.
+ */
+async function returnUnpaidWallet(tx: Tx, order: typeof orders.$inferSelect) {
+  if (order.paidAt) return;
+  const walletAmount = money(order.walletAmount);
+  if (walletAmount <= 0) return;
+
+  await applyWalletEntry(tx, {
+    userId: order.userId,
+    amount: walletAmount,
+    type: "refund",
+    description: `Wallet portion returned for cancelled order #${order.orderNumber}`,
+    referenceType: "order_cancel",
+    referenceId: order.publicId,
+    idempotent: true,
+  });
+}
+
 /** Cancels an unpaid order and restores any wallet portion that was debited. */
 export async function cancelUnpaidOrder(orderId: number, reason: string) {
   const db = await getDb();
@@ -388,18 +423,7 @@ export async function cancelUnpaidOrder(orderId: number, reason: string) {
     if (!order) throw new AppError("Order not found.", 404);
     if (order.status !== "pending_payment") return order;
 
-    const walletAmount = money(order.walletAmount);
-    if (walletAmount > 0) {
-      await applyWalletEntry(tx, {
-        userId: order.userId,
-        amount: walletAmount,
-        type: "refund",
-        description: `Wallet portion returned for cancelled order ${order.publicId}`,
-        referenceType: "order_cancel",
-        referenceId: order.publicId,
-        idempotent: true,
-      });
-    }
+    await returnUnpaidWallet(tx, order);
 
     await tx
       .update(payments)
@@ -431,8 +455,17 @@ export async function cancelUnpaidOrder(orderId: number, reason: string) {
   });
 }
 
+/** The pack's current image, then the image saved on the line, then the product's main image. */
+const orderItemImage = sql<string | null>`coalesce(
+  nullif((select ${variations.image} from ${variations} where ${variations.id} = ${orderItems.variationId}), ''),
+  nullif(${orderItems.image}, ''),
+  (select ${products.image} from ${products} where ${products.id} = ${orderItems.productId})
+)`;
+
 export async function getUserOrders(userId: string, limit = 50) {
   const db = await getDb();
+  // Single-table selects drop table qualifiers, which would bind this to order_items.id.
+  const ownOrderId = sql.raw('"orders"."id"');
 
   return db
     .select({
@@ -445,12 +478,12 @@ export async function getUserOrders(userId: string, limit = 50) {
       createdAt: orders.createdAt,
       productName: sql<string>`(
         select ${orderItems.productName} from ${orderItems}
-        where ${orderItems.orderId} = ${orders.id}
+        where ${orderItems.orderId} = ${ownOrderId}
         order by ${orderItems.id} asc limit 1
       )`,
       image: sql<string | null>`(
-        select ${orderItems.image} from ${orderItems}
-        where ${orderItems.orderId} = ${orders.id}
+        select ${orderItemImage} from ${orderItems}
+        where ${orderItems.orderId} = ${ownOrderId}
         order by ${orderItems.id} asc limit 1
       )`,
     })
@@ -614,9 +647,11 @@ async function applyOrderStatusChange(input: {
       .where(eq(orders.id, order.id))
       .returning();
 
-    // Unpaid orders that are cancelled or failed never reach fulfillment, so their reserved stock returns.
+    // Unpaid orders that are cancelled or failed never reach fulfillment, so their reserved stock
+    // returns and any G Coin they used goes back to the wallet.
     if (!order.paidAt && (input.status === "cancelled" || input.status === "failed")) {
       await releaseOrderStock(tx, order.id);
+      await returnUnpaidWallet(tx, order);
     }
 
     await recordStatus(tx, {
@@ -824,6 +859,7 @@ function adminOrderSearchCondition(rawSearch?: string) {
 
 export async function getAdminOrders(filters: {
   status?: OrderStatus | "all";
+  flow?: "orders" | "wallet_orders";
   paymentStatus?: OrderPaymentStatus | "all";
   fulfillmentStatus?: OrderFulfillmentStatus | "all";
   search?: string;
@@ -837,6 +873,9 @@ export async function getAdminOrders(filters: {
   const conditions = [];
   if (filters.status && filters.status !== "all") {
     conditions.push(eq(orders.status, filters.status));
+  }
+  if (filters.flow === "wallet_orders") {
+    conditions.push(walletOrderCondition());
   }
   if (filters.paymentStatus && filters.paymentStatus !== "all") {
     conditions.push(eq(orders.paymentStatus, filters.paymentStatus));
@@ -869,18 +908,25 @@ export async function getAdminOrders(filters: {
           order by ${orderItems.id} asc limit 1
         )`,
         productImage: sql<string | null>`(
-          select ${orderItems.image} from ${orderItems}
+          select ${orderItemImage} from ${orderItems}
           where ${orderItems.orderId} = ${orders.id}
           order by ${orderItems.id} asc limit 1
         )`,
+        walletAmount: orders.walletAmount,
+        gatewayAmount: orders.gatewayAmount,
         transactionId: sql<string | null>`(
           select ${payments.transactionId} from ${payments}
-          where ${payments.orderId} = ${orders.id} and ${payments.type} = 'order'
+          where ${payments.orderId} = ${orders.id} and ${payments.type} = 'order' and ${payments.gateway} <> 'wallet'
           order by ${payments.createdAt} desc limit 1
         )`,
         senderNumber: sql<string | null>`(
           select ${payments.senderNumber} from ${payments}
-          where ${payments.orderId} = ${orders.id} and ${payments.type} = 'order'
+          where ${payments.orderId} = ${orders.id} and ${payments.type} = 'order' and ${payments.gateway} <> 'wallet'
+          order by ${payments.createdAt} desc limit 1
+        )`,
+        gatewayMethod: sql<string | null>`(
+          select ${payments.paymentMethod} from ${payments}
+          where ${payments.orderId} = ${orders.id} and ${payments.type} = 'order' and ${payments.gateway} <> 'wallet'
           order by ${payments.createdAt} desc limit 1
         )`,
         paymentMethod: orders.paymentMethod,
@@ -907,13 +953,20 @@ export async function getAdminOrders(filters: {
   };
 }
 
-export async function getOrderStatusCounts(search?: string) {
+/** Wallet orders include pure G Coin orders and hybrid (G Coin + gateway) orders. */
+function walletOrderCondition() {
+  return sql`${orders.walletAmount} > 0`;
+}
+
+export async function getOrderStatusCounts(search?: string, flow: "orders" | "wallet_orders" = "orders") {
   const db = await getDb();
+  const conditions = [adminOrderSearchCondition(search)];
+  if (flow === "wallet_orders") conditions.push(walletOrderCondition());
   const rows = await db
     .select({ status: orders.status, value: count() })
     .from(orders)
     .innerJoin(users, eq(users.id, orders.userId))
-    .where(adminOrderSearchCondition(search))
+    .where(and(...conditions))
     .groupBy(orders.status);
   const counts: Record<string, number> = {};
   let all = 0;
@@ -1097,6 +1150,8 @@ export type CustomerOrderView = {
   }[];
   gatewayStatus: string | null;
   gatewayTransactionId: string | null;
+  /** Method the customer paid with at the gateway (e.g. bKash), once verified. */
+  gatewayMethod: string | null;
   /** Latest fulfillment outcome only. Raw provider messages are internal. */
   fulfillmentOutcome: string | null;
 };
@@ -1107,6 +1162,16 @@ export async function getCustomerOrderView(publicId: string, userId: string): Pr
 
   const { order, items, history, payments: orderPayments, visibleNotes, attempts } = data;
   const db = await getDb();
+  const productIds = [...new Set(items.map((item) => item.productId).filter((id): id is number => id !== null))];
+  const productRows = productIds.length
+    ? await db.select({ id: products.id, image: products.image }).from(products).where(inArray(products.id, productIds))
+    : [];
+  const productImages = new Map(productRows.map((row) => [row.id, row.image]));
+  const variationIds = [...new Set(items.map((item) => item.variationId).filter((id): id is number => id !== null))];
+  const variationRows = variationIds.length
+    ? await db.select({ id: variations.id, image: variations.image }).from(variations).where(inArray(variations.id, variationIds))
+    : [];
+  const variationImages = new Map(variationRows.map((row) => [row.id, row.image]));
   const orderRefunds = await db
     .select()
     .from(refunds)
@@ -1138,7 +1203,8 @@ export async function getCustomerOrderView(publicId: string, userId: string): Pr
       productName: item.productName,
       variationName: item.variationName,
       sku: item.sku,
-      image: item.image,
+      image:
+        variationImages.get(item.variationId ?? -1) || item.image || productImages.get(item.productId ?? -1) || null,
       unitPrice: item.unitPrice,
       quantity: item.quantity,
       lineTotal: item.lineTotal,
@@ -1164,6 +1230,7 @@ export async function getCustomerOrderView(publicId: string, userId: string): Pr
     })),
     gatewayStatus: gatewayPayment?.status ?? null,
     gatewayTransactionId: gatewayPayment?.transactionId ?? null,
+    gatewayMethod: gatewayPayment?.paymentMethod ?? null,
     fulfillmentOutcome: attempts[0]?.outcome ?? null,
   };
 }
@@ -1176,4 +1243,41 @@ export async function getLifetimeSpend(userId: string) {
     .from(orders)
     .where(and(eq(orders.userId, userId), eq(orders.paymentStatus, "paid")));
   return Number(row?.total ?? 0);
+}
+
+/** Numbers for the shareable profile card. Spend counts paid orders only. */
+export async function getShareProfileStats(userId: string) {
+  const db = await getDb();
+  // Start of the current month in Asia/Dhaka (UTC+6, no DST).
+  const dhaka = new Date(Date.now() + 6 * 3_600_000);
+  const monthStart = new Date(Date.UTC(dhaka.getUTCFullYear(), dhaka.getUTCMonth(), 1) - 6 * 3_600_000);
+
+  const [totals] = await db
+    .select({
+      orderCount: count(orders.id),
+      totalSpent: sql<string>`coalesce(sum(${orders.total}) filter (where ${orders.paymentStatus} = 'paid'), 0)`,
+      monthSpent: sql<string>`coalesce(sum(${orders.total}) filter (where ${orders.paymentStatus} = 'paid' and ${orders.createdAt} >= ${monthStart}), 0)`,
+    })
+    .from(orders)
+    .where(eq(orders.userId, userId));
+
+  const topGames = await db
+    .select({
+      name: orderItems.productName,
+      image: sql<string | null>`max((select ${products.image} from ${products} where ${products.id} = ${orderItems.productId}))`,
+      spent: sql<string>`sum(${orderItems.lineTotal})`,
+    })
+    .from(orderItems)
+    .innerJoin(orders, eq(orderItems.orderId, orders.id))
+    .where(and(eq(orders.userId, userId), eq(orders.paymentStatus, "paid")))
+    .groupBy(orderItems.productName)
+    .orderBy(desc(sql`sum(${orderItems.lineTotal})`))
+    .limit(3);
+
+  return {
+    orderCount: Number(totals?.orderCount ?? 0),
+    totalSpent: Number(totals?.totalSpent ?? 0),
+    monthSpent: Number(totals?.monthSpent ?? 0),
+    topGames: topGames.map((game) => ({ name: game.name, image: game.image, spent: Number(game.spent) })),
+  };
 }

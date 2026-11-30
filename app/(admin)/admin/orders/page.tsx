@@ -5,11 +5,14 @@ import { AlertTriangle, ShoppingBag } from "lucide-react";
 import { NoAccess } from "@/components/admin/no-access";
 import { OrderQuickView } from "@/components/admin/order-quick-view";
 import { OrdersTable, type OrderRow } from "@/components/admin/orders-table";
+import { WalletDepositsTable } from "@/components/admin/wallet-deposits-table";
 import { Card, PageIdentity, Pagination, SearchBar } from "@/components/admin/ui";
 import type { OrderStatus } from "@/db/schema";
 import { getSession } from "@/lib/auth";
 import { formatBDT } from "@/lib/money";
+import { orderPaymentLabel } from "@/lib/payment-labels";
 import { hasPermission } from "@/lib/permissions";
+import { listWalletTransactionsAdmin } from "@/lib/services/admin-catalog";
 import {
   countCustomerOtherOrders,
   getAdminOrder,
@@ -36,6 +39,13 @@ const FILTERS: Array<OrderStatus | "all"> = [
   "refunded",
 ];
 
+type Flow = "orders" | "wallet_orders" | "wallet_deposits";
+
+const WALLET_FLOWS: Array<{ value: Exclude<Flow, "orders">; label: string }> = [
+  { value: "wallet_orders", label: "Wallet orders" },
+  { value: "wallet_deposits", label: "Wallet deposits" },
+];
+
 function timeAgo(value: Date | string) {
   const seconds = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 1000));
   if (seconds < 60) return "just now";
@@ -49,7 +59,7 @@ function timeAgo(value: Date | string) {
 export default async function AdminOrdersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; q?: string; page?: string; view?: string }>;
+  searchParams: Promise<{ status?: string; flow?: string; q?: string; page?: string; view?: string }>;
 }) {
   const { admin } = await getSession();
   if (!admin) redirect("/admin/login");
@@ -58,24 +68,38 @@ export default async function AdminOrdersPage({
   const params = await searchParams;
   const requestedStatus = params.status || "all";
   const status = FILTERS.includes(requestedStatus as OrderStatus | "all") ? requestedStatus : "all";
+  const flow: Flow = params.flow === "wallet_orders" || params.flow === "wallet_deposits" ? params.flow : "orders";
+  const isDeposits = flow === "wallet_deposits";
+  const requestedPage = params.page ? Number(params.page) : 1;
   const viewId = params.view ? Number(params.view) : NaN;
-  const [result, statusCounts, detail, pendingRefunds] = await Promise.all([
+  const [result, statusCounts, walletOrderCounts, deposits, detail, pendingRefunds] = await Promise.all([
     getAdminOrders({
       status: status as OrderStatus | "all",
+      flow: flow === "wallet_orders" ? "wallet_orders" : "orders",
       search: params.q,
-      page: params.page ? Number(params.page) : 1,
+      page: requestedPage,
     }),
-    getOrderStatusCounts(params.q),
+    getOrderStatusCounts(params.q, "orders"),
+    getOrderStatusCounts(params.q, "wallet_orders"),
+    listWalletTransactionsAdmin({ page: requestedPage, search: params.q, type: "deposit" }),
     Number.isInteger(viewId) && viewId > 0 ? getAdminOrder(viewId) : Promise.resolve(null),
     countPendingGatewayRefunds(),
   ]);
+  // Deposits have their own list; the order table is only rendered for order flows.
+  const list = isDeposits ? deposits : result;
+  const walletCounts: Record<Exclude<Flow, "orders">, number> = {
+    wallet_orders: walletOrderCounts.all,
+    wallet_deposits: deposits.total,
+  };
 
-  const hrefFor = (overrides: { status?: string; page?: number; view?: number | null } = {}) => {
+  const hrefFor = (overrides: { status?: string; flow?: Flow; page?: number; view?: number | null } = {}) => {
+    const nextFlow = overrides.flow ?? flow;
     const nextStatus = overrides.status ?? status;
     const page = overrides.page ?? 1;
     const view = overrides.view === undefined ? (detail ? detail.order.id : null) : overrides.view;
     const query = new URLSearchParams();
-    if (nextStatus !== "all") query.set("status", nextStatus);
+    if (nextFlow !== "orders") query.set("flow", nextFlow);
+    if (nextFlow !== "wallet_deposits" && nextStatus !== "all") query.set("status", nextStatus);
     if (params.q) query.set("q", params.q);
     if (page > 1) query.set("page", String(page));
     if (view) query.set("view", String(view));
@@ -105,7 +129,7 @@ export default async function AdminOrdersPage({
     customerEmail: order.customerEmail,
     transactionId: order.transactionId ?? null,
     senderNumber: order.senderNumber ?? null,
-    paymentMethod: order.paymentMethod,
+    paymentMethod: orderPaymentLabel(order),
   }));
   const transitions = detail ? ORDER_TRANSITIONS[detail.order.status as OrderStatus] : [];
   const [customerSummary, previousOrderCount, detailRefunds] = detail
@@ -123,16 +147,25 @@ export default async function AdminOrdersPage({
     detail && canRefund && detail.order.paidAt && refundableAmount > 0 && detail.order.status !== "refunded",
   );
 
-  const resetHref = status === "all" ? "/admin/orders" : `/admin/orders?status=${status}`;
-  const rangeStart = result.total === 0 ? 0 : (result.page - 1) * result.pageSize + 1;
-  const rangeEnd = Math.min(result.total, result.page * result.pageSize);
+  // Reset keeps the active flow and status, and only drops the search term.
+  const scopeQuery = new URLSearchParams();
+  if (flow !== "orders") scopeQuery.set("flow", flow);
+  if (!isDeposits && status !== "all") scopeQuery.set("status", status);
+  const resetHref = `/admin/orders${scopeQuery.toString() ? `?${scopeQuery}` : ""}`;
+  const rangeStart = list.total === 0 ? 0 : (list.page - 1) * list.pageSize + 1;
+  const rangeEnd = Math.min(list.total, list.page * list.pageSize);
+  const noun = isDeposits ? "deposit" : "order";
 
   return (
     <div className="space-y-5">
       <PageIdentity
         eyebrow="Order operations"
         title="Orders"
-        description={`${statusCounts.all.toLocaleString()} ${params.q ? "matching" : "total"} order${statusCounts.all === 1 ? "" : "s"}. Review, fulfil, message and refund without losing your place in the queue.`}
+        description={
+          isDeposits
+            ? `${list.total.toLocaleString()} ${params.q ? "matching" : "total"} wallet deposit${list.total === 1 ? "" : "s"}. Every balance top-up completed by customers, with the balance it left behind.`
+            : `${statusCounts.all.toLocaleString()} ${params.q ? "matching" : "total"} order${statusCounts.all === 1 ? "" : "s"}. Review, fulfil, message and refund without losing your place in the queue.`
+        }
         icon={ShoppingBag}
         tone="orange"
         signal={pendingRefunds > 0 ? `${pendingRefunds} refund${pendingRefunds === 1 ? "" : "s"} need review` : "Queue live"}
@@ -154,23 +187,28 @@ export default async function AdminOrdersPage({
 
       <SearchBar
         defaultValue={params.q ?? ""}
-        placeholder="Order #, email, phone, player ID, transaction or product"
+        placeholder={
+          isDeposits
+            ? "Customer, email, phone or invoice"
+            : "Order #, email, phone, player ID, transaction or product"
+        }
         resetHref={params.q ? resetHref : undefined}
       >
-        {status !== "all" && <input type="hidden" name="status" value={status} />}
+        {flow !== "orders" && <input type="hidden" name="flow" value={flow} />}
+        {!isDeposits && status !== "all" && <input type="hidden" name="status" value={status} />}
       </SearchBar>
 
       <Card padded={false} className="overflow-hidden">
-        <nav aria-label="Filter orders by status" className="admin-scrollbar flex gap-1.5 overflow-x-auto border-b border-gray-100 bg-gray-50/50 px-3 py-3 sm:px-4">
+        <nav aria-label="Filter orders by status" className="admin-scrollbar flex items-center gap-2 overflow-x-auto border-b border-gray-100 bg-gray-50/50 px-3 py-3 sm:flex-wrap sm:px-4">
           {FILTERS.map((item) => {
-            const active = status === item;
+            const active = flow === "orders" && status === item;
             return (
               <Link
                 key={item}
-                href={hrefFor({ status: item, view: null })}
+                href={hrefFor({ status: item, view: null, flow: "orders" })}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-extrabold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-orange/30",
+                  "flex h-10 shrink-0 items-center gap-2 rounded-lg px-3.5 text-[13px] font-extrabold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-orange/30",
                   active
                     ? "bg-gray-950 text-white shadow-sm"
                     : "text-gray-500 hover:bg-white hover:text-gray-900 hover:shadow-sm",
@@ -179,7 +217,7 @@ export default async function AdminOrdersPage({
                 {item === "all" ? "All orders" : ORDER_STATUS_LABELS[item]}
                 <span
                   className={cn(
-                    "rounded-md px-1.5 py-0.5 text-[9px] tabular-nums",
+                    "rounded-md px-2 py-0.5 text-[11px] tabular-nums",
                     active ? "bg-white/15 text-white/80" : "bg-gray-200/70 text-gray-500",
                   )}
                 >
@@ -188,24 +226,55 @@ export default async function AdminOrdersPage({
               </Link>
             );
           })}
+          <span aria-hidden="true" className="mx-1 h-6 w-px shrink-0 bg-gray-200" />
+          {WALLET_FLOWS.map(({ value, label }) => {
+            const active = flow === value;
+            return (
+              <Link
+                key={value}
+                href={hrefFor({ flow: active ? "orders" : value, status: "all", view: null, page: 1 })}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "flex h-10 shrink-0 items-center gap-2 rounded-lg px-3.5 text-[13px] font-extrabold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-orange/30",
+                  active
+                    ? "bg-gray-950 text-white shadow-sm"
+                    : "text-gray-500 hover:bg-white hover:text-gray-900 hover:shadow-sm",
+                )}
+              >
+                {label}
+                <span
+                  className={cn(
+                    "rounded-md px-2 py-0.5 text-[11px] tabular-nums",
+                    active ? "bg-white/15 text-white/80" : "bg-gray-200/70 text-gray-500",
+                  )}
+                >
+                  {walletCounts[value].toLocaleString()}
+                </span>
+              </Link>
+            );
+          })}
         </nav>
 
-        <OrdersTable
-          rows={tableRows}
-          canUpdate={canUpdate}
-          baseQuery={baseQuery}
-          activeId={detail?.order.id ?? null}
-        />
+        {isDeposits ? (
+          <WalletDepositsTable rows={deposits!.rows} canViewCustomers={hasPermission(admin, "customers.view")} />
+        ) : (
+          <OrdersTable
+            rows={tableRows}
+            canUpdate={canUpdate}
+            baseQuery={baseQuery}
+            activeId={detail?.order.id ?? null}
+          />
+        )}
 
         <footer className="flex flex-col items-center justify-between gap-3 border-t border-gray-100 bg-gray-50/50 px-4 py-3 sm:flex-row">
           <p className="text-xs font-semibold text-gray-500">
-            {result.total === 0 ? "No matching orders" : `Showing ${rangeStart}–${rangeEnd} of ${result.total.toLocaleString()}`}
+            {list.total === 0 ? `No matching ${noun}s` : `Showing ${rangeStart}–${rangeEnd} of ${list.total.toLocaleString()}`}
           </p>
-          <Pagination page={result.page} pageCount={result.pageCount} buildHref={(page) => hrefFor({ page })} />
+          <Pagination page={list.page} pageCount={list.pageCount} buildHref={(page) => hrefFor({ page })} />
         </footer>
       </Card>
 
-      {result.rows.length === 0 && statusCounts.all > 0 && (
+      {!isDeposits && result.rows.length === 0 && statusCounts.all > 0 && (
         <Link href="/admin/orders" className="mx-auto flex w-fit items-center gap-2 text-xs font-bold text-accent-orange">
           <ShoppingBag className="h-3.5 w-3.5" /> Clear filters and view all orders
         </Link>

@@ -2,6 +2,7 @@ import { Check, KeyRound, ShoppingBag, UserRound, Wallet } from "lucide-react";
 
 import { WorkspaceNav } from "@/components/admin/workspace-nav";
 import { AvatarUploader } from "@/components/store/avatar-uploader";
+import { ShareProfileButton, type ShareProfileData } from "@/components/store/share-profile-card";
 import { formatBDT } from "@/lib/money";
 import { getSpendLevel } from "@/lib/levels";
 import { cn } from "@/lib/utils";
@@ -54,12 +55,14 @@ export function AccountHero({
   orderCount,
   spent,
   createdAt,
+  share,
 }: {
   user: { name: string | null; email: string; phone: string | null; picture: string | null };
   balance: number;
   orderCount: number;
   spent: number;
   createdAt: Date | string;
+  share: ShareProfileData;
 }) {
   const displayName = user.name || user.email.split("@")[0];
   const level = getSpendLevel(spent);
@@ -92,10 +95,13 @@ export function AccountHero({
               <p className="mt-1 truncate text-sm text-gray-500 dark:text-white/50">
                 {user.email} · Member for {memberFor(createdAt)}
               </p>
-              <span className="mt-3 inline-flex items-center gap-2 rounded-full bg-accent-orange/10 px-3 py-1 text-xs font-bold text-accent-orange ring-1 ring-accent-orange/25 dark:bg-accent-orange/15 dark:text-orange-300">
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: level.current.color }} />
-                {level.current.name} member
-              </span>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-2 rounded-full bg-accent-orange/10 px-3 py-1 text-xs font-bold text-accent-orange ring-1 ring-accent-orange/25 dark:bg-accent-orange/15 dark:text-orange-300">
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: level.current.color }} />
+                  {level.current.name} member
+                </span>
+                <ShareProfileButton data={share} />
+              </div>
             </div>
           </div>
 

@@ -21,7 +21,6 @@ import {
   PageIdentity,
   Pagination,
   SearchBar,
-  selectCls,
   StatCard,
   tdCls,
   thCls,
@@ -116,19 +115,43 @@ export default async function AdminPaymentsPage({
 
       <SearchBar
         defaultValue={params.q ?? ""}
-        placeholder="Invoice, transaction, sender or customer"
+        placeholder="Transaction ID, invoice, sender or customer"
         resetHref={activeFilters ? "/admin/payments" : undefined}
         submitLabel="Filter"
       >
         {status !== "all" && <input type="hidden" name="status" value={status} />}
-        <select name="type" defaultValue={type} className={`${selectCls} h-11 w-auto min-w-44`} aria-label="Payment flow">
-          <option value="all">All payment flows</option>
-          <option value="order">Order checkout</option>
-          <option value="wallet_deposit">Wallet deposits</option>
-        </select>
+        {type !== "all" && <input type="hidden" name="type" value={type} />}
       </SearchBar>
 
       <Card padded={false} className="overflow-hidden">
+        <nav aria-label="Filter payments by flow" className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-3 py-3 sm:px-4">
+          <span className="mr-1 text-[10px] font-extrabold uppercase tracking-[0.14em] text-gray-400">Flow</span>
+          {(
+            [
+              ["all", "All flows", result.summary.all],
+              ["order", "Order checkout", result.summary.orderPayments],
+              ["wallet_deposit", "Wallet top-ups", result.summary.walletDeposits],
+            ] as const
+          ).map(([value, label, amount]) => {
+            const active = type === value;
+            return (
+              <Link
+                key={value}
+                href={hrefFor({ type: value, page: 1 })}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-orange/30",
+                  active
+                    ? "border-accent-orange/40 bg-accent-orange/10 text-accent-orange"
+                    : "border-gray-200 text-gray-600 hover:border-gray-300 hover:text-gray-900",
+                )}
+              >
+                {label}
+                <span className="rounded-md bg-white/70 px-1.5 py-0.5 text-[10px] tabular-nums text-gray-500 dark:bg-white/10">{amount.toLocaleString()}</span>
+              </Link>
+            );
+          })}
+        </nav>
         <nav aria-label="Filter payments by status" className="admin-scrollbar flex gap-1.5 overflow-x-auto border-b border-gray-100 bg-gray-50/60 px-3 py-3 sm:px-4">
           {PAYMENT_FILTERS.map((item) => {
             const active = status === item;
@@ -168,7 +191,7 @@ export default async function AdminPaymentsPage({
               {result.rows.map((payment) => (
                 <tr key={payment.id} className="transition hover:bg-orange-50/30">
                   <td className={tdCls}>
-                    <p className="font-mono text-xs font-black text-gray-800">{payment.invoiceId ?? payment.id.slice(0, 10)}</p>
+                    <p className={cn("font-mono text-xs font-black", payment.transactionId ? "text-gray-800" : "text-gray-400")}>{payment.transactionId ?? "Awaiting transaction ID"}</p>
                     <FlowBadge type={payment.type} />
                   </td>
                   <td className={tdCls}>
@@ -191,8 +214,8 @@ export default async function AdminPaymentsPage({
                   <td className={`${tdCls} whitespace-nowrap font-black text-gray-950`}>{formatBDT(payment.amount)}</td>
                   <td className={tdCls}><StatusBadge status={payment.status} /></td>
                   <td className={`${tdCls} text-xs text-gray-500`}>
-                    <p className="font-bold capitalize text-gray-700">{payment.paymentMethod || payment.gateway}</p>
-                    <p className="max-w-[180px] truncate font-mono text-[10px]" title={payment.transactionId ?? payment.senderNumber ?? undefined}>{payment.transactionId || payment.senderNumber || "No reference yet"}</p>
+                    <p className="font-bold text-gray-700">{payment.paymentMethod || payment.gateway}</p>
+                    <p className="max-w-[180px] truncate font-mono text-[10px]" title={payment.senderNumber ?? undefined}>{payment.senderNumber ? `Sender ${payment.senderNumber}` : "No sender number"}</p>
                   </td>
                   <td className={`${tdCls} whitespace-nowrap text-xs font-medium text-gray-500`}>
                     {new Date(payment.createdAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}
@@ -211,7 +234,7 @@ export default async function AdminPaymentsPage({
             <li key={payment.id} className="p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="truncate font-mono text-xs font-black text-gray-900">{payment.invoiceId ?? payment.id.slice(0, 10)}</p>
+                  <p className={cn("truncate font-mono text-xs font-black", payment.transactionId ? "text-gray-900" : "text-gray-400")}>{payment.transactionId ?? "Awaiting transaction ID"}</p>
                   <p className="mt-1 flex items-center gap-1.5 truncate text-xs text-gray-500"><Mail className="h-3 w-3" /> {payment.customerEmail}</p>
                 </div>
                 <StatusBadge status={payment.status} className="px-2 py-0.5 text-[10px]" />

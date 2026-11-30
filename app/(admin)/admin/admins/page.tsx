@@ -41,8 +41,8 @@ const PERMISSION_GROUPS: Array<{ title: string; description: string; keys: Permi
   },
   {
     title: "Catalogue & storefront",
-    description: "Products, packages, categories, games and homepage banners.",
-    keys: ["products.manage", "categories.manage", "banners.manage"],
+    description: "Products, packages, categories, games, homepage banners and pop-up announcements.",
+    keys: ["products.manage", "categories.manage", "banners.manage", "announcements.manage"],
   },
   {
     title: "Customers & money",

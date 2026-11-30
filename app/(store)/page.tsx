@@ -1,11 +1,16 @@
 import { BannerCarousel } from "@/components/store/banner-carousel";
 import { CategoryShowcase } from "@/components/store/category-showcase";
+import { AnnouncementModal } from "@/components/store/announcement-modal";
+import { getHomeAnnouncement } from "@/lib/services/announcements";
 import { getStorefront } from "@/lib/services/catalog";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const { banners, categories, popularCategories } = await getStorefront();
+  const [{ banners, categories, popularCategories }, announcement] = await Promise.all([
+    getStorefront(),
+    getHomeAnnouncement(),
+  ]);
 
   return (
     <>
@@ -35,6 +40,8 @@ export default async function HomePage() {
       </section>
 
       <CategoryShowcase categories={categories} popularCategories={popularCategories} />
+
+      {announcement ? <AnnouncementModal announcement={announcement} /> : null}
     </>
   );
 }

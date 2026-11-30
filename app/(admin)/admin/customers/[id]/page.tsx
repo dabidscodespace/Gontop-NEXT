@@ -271,7 +271,7 @@ function OrderList({ orders, showDetails = false, canOpen = true }: { orders: Cu
         const content = (
           <>
             <div className="min-w-0">
-              <p className="truncate font-mono text-xs font-black text-gray-900">{order.publicId || `Order ${order.orderNumber}`}</p>
+              <p className="truncate font-mono text-xs font-black text-gray-900">Order #{order.orderNumber}</p>
               <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-gray-400"><Clock3 className="h-3 w-3" /> {new Date(order.createdAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</p>
             </div>
             <div className="flex items-center justify-between gap-3 sm:justify-end">

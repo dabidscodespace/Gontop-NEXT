@@ -51,7 +51,14 @@ async function createDb(): Promise<DB> {
     const client = new PGlite(resolved);
     const db = drizzlePglite(client, { schema }) as unknown as DB;
     db.$client = client;
-    await migratePglite(db as never, { migrationsFolder: migrationFolder() });
+    try {
+      await migratePglite(db as never, { migrationsFolder: migrationFolder() });
+    } catch (error) {
+      // Release the failed instance: retries reopen the same data directory,
+      // and leaked instances would pile up against it.
+      await client.close().catch(() => undefined);
+      throw error;
+    }
     return db;
   }
 

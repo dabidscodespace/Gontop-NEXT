@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { ProductCheckout } from "@/components/store/product-checkout";
+import { AnnouncementModal } from "@/components/store/announcement-modal";
 import { getSession } from "@/lib/auth";
+import { getProductAnnouncement } from "@/lib/services/announcements";
 import { getStorefrontVerification } from "@/lib/services/game-verification";
-import { getSettings } from "@/lib/settings";
 import { getProductBySlug } from "@/lib/services/catalog";
+import { getSettings } from "@/lib/settings";
 import { getWalletBalance } from "@/lib/services/wallet";
 
 export const dynamic = "force-dynamic";
@@ -44,7 +46,11 @@ export default async function ProductPage({
   const data = await getProductBySlug(slug);
   if (!data) notFound();
 
-  const [{ user }, settings] = await Promise.all([getSession(), getSettings()]);
+  const [{ user }, settings, announcement] = await Promise.all([
+    getSession(),
+    getSettings(),
+    getProductAnnouncement(data.product.id),
+  ]);
   const balance = user ? await getWalletBalance(user.id) : 0;
   const verification = await getStorefrontVerification(data.product.gameId);
 
@@ -90,6 +96,7 @@ export default async function ProductPage({
           minOrderAmount: settings.minOrderAmount,
         }}
       />
+      {announcement ? <AnnouncementModal announcement={announcement} /> : null}
     </div>
   );
 }

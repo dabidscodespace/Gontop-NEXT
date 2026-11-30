@@ -8,7 +8,6 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  Copy,
   CreditCard,
   Headset,
   Loader2,
@@ -23,9 +22,11 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { CopyButton } from "@/components/store/copy-button";
 import { OrderActions } from "@/components/store/order-actions";
 import type { CustomerOrderView } from "@/lib/services/orders";
 import { formatBDT, money } from "@/lib/money";
+import { gatewayLabel, orderPaymentLabel } from "@/lib/payment-labels";
 import {
   FULFILLMENT_STATUS_LABELS,
   ORDER_STATUS_LABELS,
@@ -40,8 +41,11 @@ const ACTIVE_STATUSES: OrderStatus[] = [
 ];
 const ACTIVE_INTERVAL_MIN_SECONDS = 3;
 const IDLE_INTERVAL_SECONDS = 45;
+// Statuses that still wait on the gateway. Re-verify while in these, bounded in time.
+const AWAITING_GATEWAY: OrderStatus[] = ["pending_payment", "on_hold"];
+const MAX_GATEWAY_CHECKS = 150;
 
-type Tone = "emerald" | "indigo" | "amber" | "red" | "gray" | "violet";
+type Tone = "emerald" | "blue" | "amber" | "sky" | "red" | "gray" | "violet";
 
 const TONES: Record<
   Tone,
@@ -50,20 +54,20 @@ const TONES: Record<
   emerald: {
     bar: "bg-emerald-500",
     iconBox:
-      "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400",
+      "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300",
     badge:
       "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
     node: "bg-emerald-500 text-white",
     line: "bg-emerald-500",
   },
-  indigo: {
-    bar: "bg-orange-500",
+  blue: {
+    bar: "bg-indigo-500",
     iconBox:
-      "bg-orange-100 text-orange-600 dark:bg-orange-500/15 dark:text-orange-300",
+      "bg-indigo-100 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300",
     badge:
-      "bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300",
-    node: "bg-orange-500 text-white",
-    line: "bg-orange-500",
+      "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300",
+    node: "bg-indigo-500 text-white",
+    line: "bg-indigo-500",
   },
   amber: {
     bar: "bg-amber-500",
@@ -74,26 +78,41 @@ const TONES: Record<
     node: "bg-amber-500 text-white",
     line: "bg-amber-500",
   },
+  sky: {
+    bar: "bg-sky-500",
+    iconBox:
+      "bg-sky-100 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300",
+    badge:
+      "bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300",
+    node: "bg-sky-500 text-white",
+    line: "bg-sky-500",
+  },
   red: {
     bar: "bg-red-500",
-    iconBox: "bg-red-100 text-red-600 dark:bg-red-500/15 dark:text-red-400",
-    badge: "bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300",
+    iconBox:
+      "bg-red-100 text-red-600 dark:bg-red-500/15 dark:text-red-300",
+    badge:
+      "bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300",
     node: "bg-red-500 text-white",
     line: "bg-red-500",
   },
   gray: {
-    bar: "bg-gray-400",
-    iconBox: "bg-gray-200 text-gray-600 dark:bg-white/10 dark:text-gray-300",
-    badge: "bg-gray-200 text-gray-700 dark:bg-white/10 dark:text-gray-300",
+    bar: "bg-gray-500",
+    iconBox:
+      "bg-gray-100 text-gray-600 dark:bg-gray-500/15 dark:text-gray-300",
+    badge:
+      "bg-gray-100 text-gray-700 dark:bg-gray-500/15 dark:text-gray-300",
     node: "bg-gray-500 text-white",
-    line: "bg-gray-400",
+    line: "bg-gray-500",
   },
   violet: {
-    bar: "bg-zinc-500",
-    iconBox: "bg-zinc-100 text-zinc-600 dark:bg-zinc-500/15 dark:text-zinc-300",
-    badge: "bg-zinc-100 text-zinc-700 dark:bg-zinc-500/15 dark:text-zinc-300",
-    node: "bg-zinc-500 text-white",
-    line: "bg-zinc-500",
+    bar: "bg-violet-500",
+    iconBox:
+      "bg-violet-100 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300",
+    badge:
+      "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300",
+    node: "bg-violet-500 text-white",
+    line: "bg-violet-500",
   },
 };
 
@@ -103,6 +122,11 @@ type StatusCopy = {
   tone: Tone;
   icon: LucideIcon;
 };
+
+/** On hold before the gateway confirmed the payment (no paidAt yet). */
+function isVerifyingPayment(order: Pick<CustomerOrderView, "status" | "paidAt">) {
+  return order.status === "on_hold" && order.paidAt === null;
+}
 
 function statusCopy(order: CustomerOrderView): StatusCopy {
   const paid = order.paidAt !== null;
@@ -121,17 +145,25 @@ function statusCopy(order: CustomerOrderView): StatusCopy {
           order.fulfillmentOutcome === "manual_required"
             ? "Our team is completing this order by hand. It may take a little longer."
             : "Payment received. We're delivering your top-up now. This page updates automatically.",
-        tone: "indigo",
+        tone: "blue",
         icon: Loader2,
       };
     case "on_hold":
-      return {
-        title: "Order on hold",
-        subtitle:
-          "Our team is reviewing this order. No action is needed from you right now.",
-        tone: "amber",
-        icon: PauseCircle,
-      };
+      return isVerifyingPayment(order)
+        ? {
+            title: "Verifying payment",
+            subtitle:
+              "We're confirming your payment with the gateway. This page updates automatically. No action is needed from you.",
+            tone: "sky",
+            icon: Clock,
+          }
+        : {
+            title: "Order on hold",
+            subtitle:
+              "Your payment is confirmed. This order is paused for a moment. No action is needed from you.",
+            tone: "sky",
+            icon: PauseCircle,
+          };
     case "completed":
       return {
         title: "Order completed",
@@ -167,16 +199,7 @@ function statusCopy(order: CustomerOrderView): StatusCopy {
   }
 }
 
-function paymentLabel(
-  order: Pick<CustomerOrderView, "walletAmount" | "gatewayAmount">,
-) {
-  const wallet = money(order.walletAmount) > 0;
-  const gateway = money(order.gatewayAmount) > 0;
-  if (wallet && gateway) return "G Coin + Online";
-  if (wallet) return "G Coin wallet";
-  return "Online payment";
-}
-
+/** The method the customer paid with (e.g. bKash Personal); the gateway name until it is known. */
 function Time({
   value,
   withDate = true,
@@ -191,45 +214,10 @@ function Time({
       {new Date(value).toLocaleString(
         "en-GB",
         withDate
-          ? { dateStyle: "medium", timeStyle: "short" }
-          : { timeStyle: "short" },
+          ? { dateStyle: "medium", timeStyle: "short", hour12: true }
+          : { timeStyle: "short", hour12: true },
       )}
     </time>
-  );
-}
-
-function CopyButton({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(value);
-    } catch {
-      const area = document.createElement("textarea");
-      area.value = value;
-      document.body.appendChild(area);
-      area.select();
-      document.execCommand("copy");
-      area.remove();
-    }
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={() => void copy()}
-      aria-label={`Copy ${label}`}
-      className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-semibold text-gray-500 transition hover:bg-gray-100 hover:text-accent-orange dark:hover:bg-white/10"
-    >
-      {copied ? (
-        <Check className="h-3.5 w-3.5 text-emerald-500" />
-      ) : (
-        <Copy className="h-3.5 w-3.5" />
-      )}
-      {copied ? "Copied" : "Copy"}
-    </button>
   );
 }
 
@@ -285,6 +273,7 @@ function Stepper({ order, tone }: { order: CustomerOrderView; tone: Tone }) {
     (entry) => entry.toStatus === "processing",
   );
   const paid = order.paidAt !== null;
+  const verifying = isVerifyingPayment(order);
   const active = ACTIVE_STATUSES.includes(order.status);
 
   // Number of the four normal steps reached: placed, paid, processing, completed.
@@ -293,8 +282,9 @@ function Stepper({ order, tone }: { order: CustomerOrderView; tone: Tone }) {
       case "pending_payment":
         return 0;
       case "processing":
-      case "on_hold":
         return 2;
+      case "on_hold":
+        return paid ? 2 : 1;
       case "completed":
         return 4;
       case "failed":
@@ -309,7 +299,10 @@ function Stepper({ order, tone }: { order: CustomerOrderView; tone: Tone }) {
   const terminal = ["failed", "cancelled", "refunded"].includes(order.status);
   const steps = [
     { label: "Order placed", at: order.createdAt },
-    { label: "Payment received", at: order.paidAt },
+    {
+      label: verifying ? "Verifying payment" : "Payment received",
+      at: order.paidAt,
+    },
     { label: "Processing", at: processingEntry?.createdAt ?? null },
     { label: "Completed", at: order.completedAt },
   ];
@@ -458,17 +451,15 @@ export function OrderDetails({
         if (!response.ok || !data.ok)
           throw new Error(data.error || "Could not verify the payment yet.");
 
-        if (data.status === "PENDING")
-          setMessage(
-            "The gateway is still confirming your payment. This page will update.",
-          );
-        else if (data.status === "FAILED")
+        // PENDING shows nothing: the page keeps checking and updates on its own.
+        if (data.status === "FAILED")
           setMessage(
             data.message || "The payment was not completed. You can try again.",
           );
         else if (data.status === "COMPLETED")
           setMessage("Payment confirmed. Your order is being processed.");
-        else if (data.message) setMessage(data.message);
+        else if (data.status !== "PENDING" && data.message)
+          setMessage(data.message);
 
         await sync();
         router.refresh();
@@ -493,6 +484,23 @@ export function OrderDetails({
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The gateway may confirm a few seconds after the customer returns, so keep
+  // re-verifying (polling only re-reads the database and never asks the gateway).
+  const awaitingGateway = Boolean(invoiceId) && AWAITING_GATEWAY.includes(order.status);
+  useEffect(() => {
+    if (!invoiceId || !awaitingGateway) return;
+    let checks = 0;
+    const interval = window.setInterval(() => {
+      if (document.hidden) return;
+      if (checks++ >= MAX_GATEWAY_CHECKS) {
+        window.clearInterval(interval);
+        return;
+      }
+      void checkPayment(invoiceId);
+    }, Math.max(ACTIVE_INTERVAL_MIN_SECONDS, pollingSeconds) * 1000);
+    return () => window.clearInterval(interval);
+  }, [invoiceId, awaitingGateway, pollingSeconds, checkPayment]);
 
   // Live updates: faster while the order is moving, slower once it has settled.
   // Pauses while the tab is hidden and refreshes immediately when it becomes visible.
@@ -578,7 +586,7 @@ export function OrderDetails({
                 Payment
               </p>
               <p className="mt-1 text-sm font-semibold text-gray-900">
-                {paymentLabel(order)}
+                {orderPaymentLabel(order)}
               </p>
               <p className="text-[11px] text-gray-500">
                 {PAYMENT_STATUS_LABELS[order.paymentStatus]}
@@ -600,8 +608,8 @@ export function OrderDetails({
             </span>
             <span suppressHydrationWarning>
               {lastSynced
-                ? `Updated ${lastSynced.toLocaleTimeString("en-GB", { timeStyle: "short" })}`
-                : `Last change ${new Date(order.updatedAt).toLocaleTimeString("en-GB", { timeStyle: "short" })}`}
+                ? `Updated ${lastSynced.toLocaleTimeString("en-GB", { timeStyle: "short", hour12: true })}`
+                : `Last change ${new Date(order.updatedAt).toLocaleTimeString("en-GB", { timeStyle: "short", hour12: true })}`}
             </span>
           </div>
         </div>
@@ -817,7 +825,7 @@ export function OrderDetails({
           {money(order.gatewayAmount) > 0 && (
             <div className="flex justify-between text-gray-600">
               <dt className="flex items-center gap-1.5">
-                <CreditCard className="h-3.5 w-3.5" /> Online payment
+                <CreditCard className="h-3.5 w-3.5" /> {gatewayLabel(order)}
               </dt>
               <dd>{formatBDT(order.gatewayAmount)}</dd>
             </div>
@@ -858,7 +866,9 @@ export function OrderDetails({
                 }`}
               />
               <p className="text-sm font-semibold text-gray-900">
-                {ORDER_STATUS_LABELS[entry.toStatus]}
+                {entry.toStatus === "on_hold" && !order.paidAt
+                  ? "Verifying payment"
+                  : ORDER_STATUS_LABELS[entry.toStatus]}
               </p>
               <p className="mt-0.5 flex items-center gap-1 text-[11px] text-gray-500">
                 <Clock className="h-3 w-3" />

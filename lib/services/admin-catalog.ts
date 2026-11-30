@@ -52,6 +52,7 @@ import { loadGameLiveness } from "@/lib/services/eligibility";
 import { AppError, money } from "@/lib/money";
 import { normalizeProductDescription } from "@/lib/product-description";
 import { slugify } from "@/lib/slug";
+import { labelOrderReferences } from "@/lib/services/wallet";
 import { hashPassword, newId } from "@/lib/crypto";
 import type {
   adminEditSchema,
@@ -1877,9 +1878,31 @@ export async function listWalletTransactionsAdmin(input: {
         createdAt: walletTransactions.createdAt,
         customerName: users.name,
         customerEmail: users.email,
+        orderId: orders.id,
+        orderNumber: orders.orderNumber,
+        orderStatus: orders.status,
+        paymentId: payments.id,
+        paymentStatus: payments.status,
+        invoiceId: payments.invoiceId,
+        transactionId: payments.transactionId,
+        paymentMethod: payments.paymentMethod,
       })
       .from(walletTransactions)
       .innerJoin(users, eq(users.id, walletTransactions.userId))
+      .leftJoin(
+        orders,
+        and(
+          inArray(walletTransactions.referenceType, ["order", "order_cancel"]),
+          eq(orders.publicId, walletTransactions.referenceId),
+        ),
+      )
+      .leftJoin(
+        payments,
+        and(
+          eq(walletTransactions.referenceType, "payment"),
+          eq(payments.id, walletTransactions.referenceId),
+        ),
+      )
       .where(where)
       .orderBy(desc(walletTransactions.createdAt))
       .limit(pageSize)
@@ -1893,7 +1916,7 @@ export async function listWalletTransactionsAdmin(input: {
 
   const total = Number(totalRows[0]?.value ?? 0);
   return {
-    rows,
+    rows: await labelOrderReferences(rows),
     total,
     page,
     pageSize,

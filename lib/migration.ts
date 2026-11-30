@@ -20,6 +20,7 @@ import { fulfillmentStatusFor } from "@/lib/order-status";
 import { rowsFromCsv, type CsvRow } from "@/lib/csv";
 import { getDb } from "@/lib/db";
 import { round2 } from "@/lib/money";
+import { nextOrderNumber } from "@/lib/services/orders";
 
 /* ------------------------------------------------------------------ */
 /* Shared types                                                       */
@@ -946,6 +947,7 @@ export async function importOrders(text: string): Promise<MigrationResult> {
           .insert(orders)
           .values({
             publicId: record.publicId,
+            orderNumber: await nextOrderNumber(tx),
             userId,
             status: record.status,
             paymentStatus:

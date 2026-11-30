@@ -1,8 +1,8 @@
 import "server-only";
 
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
-import { walletTransactions, wallets, type WalletTxType } from "@/db/schema";
+import { orders, payments, walletTransactions, wallets, type WalletTxType } from "@/db/schema";
 import { newId } from "@/lib/crypto";
 import { getDb, type Tx } from "@/lib/db";
 import { AppError, money, round2 } from "@/lib/money";
@@ -90,9 +90,41 @@ export async function getWalletBalance(userId: string) {
   return money(rows[0]?.balance);
 }
 
+const ORDER_PUBLIC_ID = /GT-[A-Z0-9]+/g;
+const ORDER_PUBLIC_ID_EXACT = /^GT-[A-Z0-9]+$/;
+
+/**
+ * Shows orders by their order number (#1, #2, ...) instead of the GT public ID,
+ * including on ledger rows written before the change.
+ */
+export async function labelOrderReferences<
+  T extends { description: string; referenceId: string | null },
+>(rows: T[]): Promise<T[]> {
+  const ids = [
+    ...new Set(
+      rows.flatMap((row) => [
+        ...[...row.description.matchAll(ORDER_PUBLIC_ID)].map((m) => m[0]),
+        ...(row.referenceId && ORDER_PUBLIC_ID_EXACT.test(row.referenceId) ? [row.referenceId] : []),
+      ]),
+    ),
+  ];
+  if (ids.length === 0) return rows;
+  const db = await getDb();
+  const found = await db
+    .select({ publicId: orders.publicId, orderNumber: orders.orderNumber })
+    .from(orders)
+    .where(inArray(orders.publicId, ids));
+  const labels = new Map(found.map((o) => [o.publicId, `#${o.orderNumber}`]));
+  return rows.map((row) => ({
+    ...row,
+    description: row.description.replace(ORDER_PUBLIC_ID, (id) => labels.get(id) ?? id),
+    referenceId: row.referenceId && labels.has(row.referenceId) ? labels.get(row.referenceId)! : row.referenceId,
+  }));
+}
+
 export async function getWalletSummary(userId: string, limit = 25) {
   const db = await getDb();
-  const [balance, transactions] = await Promise.all([
+  const [balance, rows] = await Promise.all([
     getWalletBalance(userId),
     db
       .select()
@@ -102,7 +134,134 @@ export async function getWalletSummary(userId: string, limit = 25) {
       .limit(limit),
   ]);
 
-  return { balance, transactions };
+  // Order entries carry the order's number and current status, so the wallet
+  // history reads like the order history.
+  const isOrderEntry = (row: (typeof rows)[number]) =>
+    (row.referenceType === "order" || row.referenceType === "order_cancel") && Boolean(row.referenceId);
+  const orderIds = [...new Set(rows.filter(isOrderEntry).map((row) => row.referenceId!))];
+  const linked = orderIds.length
+    ? await db
+        .select({ publicId: orders.publicId, orderNumber: orders.orderNumber, status: orders.status })
+        .from(orders)
+        .where(and(eq(orders.userId, userId), inArray(orders.publicId, orderIds)))
+    : [];
+  const byPublicId = new Map(linked.map((order) => [order.publicId, order]));
+
+  // Deposit entries carry the gateway method and transaction ID of their payment.
+  const paymentIds = [
+    ...new Set(rows.filter((row) => row.referenceType === "payment" && row.referenceId).map((row) => row.referenceId!)),
+  ];
+  const depositPayments = paymentIds.length
+    ? await db
+        .select({ id: payments.id, transactionId: payments.transactionId, paymentMethod: payments.paymentMethod })
+        .from(payments)
+        .where(and(eq(payments.userId, userId), eq(payments.type, "wallet_deposit"), inArray(payments.id, paymentIds)))
+    : [];
+  const paymentById = new Map(depositPayments.map((payment) => [payment.id, payment]));
+
+  const withOrders = rows.map((row) => ({
+    ...row,
+    order: isOrderEntry(row) ? (byPublicId.get(row.referenceId!) ?? null) : null,
+    payment:
+      row.referenceType === "payment" && row.referenceId
+        ? (paymentById.get(row.referenceId) ?? null)
+        : null,
+  }));
+
+  return { balance, transactions: await labelOrderReferences(withOrders) };
+}
+
+/** One wallet entry for its owner, with the order or deposit payment it belongs to. */
+export async function getWalletTransactionDetail(id: string, userId: string) {
+  const db = await getDb();
+  const [transaction] = await db
+    .select()
+    .from(walletTransactions)
+    .where(and(eq(walletTransactions.id, id), eq(walletTransactions.userId, userId)))
+    .limit(1);
+  if (!transaction) return null;
+  const referenceId = transaction.referenceId;
+
+  let order: { publicId: string; orderNumber: number; status: string } | null = null;
+  let payment: {
+    amount: string;
+    status: string;
+    invoiceId: string | null;
+    transactionId: string | null;
+    paymentMethod: string | null;
+    createdAt: Date;
+    completedAt: Date | null;
+  } | null = null;
+
+  if (referenceId && (transaction.referenceType === "order" || transaction.referenceType === "order_cancel")) {
+    const [row] = await db
+      .select({ publicId: orders.publicId, orderNumber: orders.orderNumber, status: orders.status })
+      .from(orders)
+      .where(and(eq(orders.userId, userId), eq(orders.publicId, referenceId)))
+      .limit(1);
+    order = row ?? null;
+  }
+
+  if (referenceId && transaction.referenceType === "payment") {
+    const [row] = await db
+      .select({
+        amount: payments.amount,
+        status: payments.status,
+        invoiceId: payments.invoiceId,
+        transactionId: payments.transactionId,
+        paymentMethod: payments.paymentMethod,
+        createdAt: payments.createdAt,
+        completedAt: payments.completedAt,
+      })
+      .from(payments)
+      .where(and(eq(payments.id, referenceId), eq(payments.userId, userId), eq(payments.type, "wallet_deposit")))
+      .limit(1);
+    payment = row ?? null;
+  }
+
+  const [labelled] = await labelOrderReferences([transaction]);
+  return { transaction: { ...transaction, description: labelled.description }, order, payment };
+}
+
+/** A wallet top-up (gateway deposit) owned by the user, with the credit it produced. */
+export async function getWalletTopup(paymentId: string, userId: string) {
+  const db = await getDb();
+  const [payment] = await db
+    .select({
+      id: payments.id,
+      amount: payments.amount,
+      status: payments.status,
+      invoiceId: payments.invoiceId,
+      transactionId: payments.transactionId,
+      paymentMethod: payments.paymentMethod,
+      createdAt: payments.createdAt,
+      completedAt: payments.completedAt,
+    })
+    .from(payments)
+    .where(
+      and(eq(payments.id, paymentId), eq(payments.userId, userId), eq(payments.type, "wallet_deposit")),
+    )
+    .limit(1);
+  if (!payment) return null;
+
+  const [transaction] = await db
+    .select({ id: walletTransactions.id, amount: walletTransactions.amount })
+    .from(walletTransactions)
+    .where(
+      and(
+        eq(walletTransactions.userId, userId),
+        eq(walletTransactions.referenceType, "payment"),
+        eq(walletTransactions.referenceId, paymentId),
+      ),
+    )
+    .limit(1);
+
+  return {
+    payment,
+    walletEntryId: transaction?.id ?? null,
+    credited: transaction ? money(transaction.amount) : null,
+    balance: await getWalletBalance(userId),
+  };
 }
 
 export async function adminAdjustWallet(input: {

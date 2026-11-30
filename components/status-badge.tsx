@@ -48,8 +48,8 @@ const STYLES: Record<string, { label: string; className: string; dot: string }> 
   },
   on_hold: {
     label: "On hold",
-    className: "bg-orange-50 text-orange-700 ring-orange-200",
-    dot: "bg-orange-500",
+    className: "bg-sky-50 text-sky-700 ring-sky-200",
+    dot: "bg-sky-500",
   },
 };
 

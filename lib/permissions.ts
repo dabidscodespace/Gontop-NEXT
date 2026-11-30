@@ -7,6 +7,7 @@ export const PERMISSIONS = {
   "products.manage": "Manage products & variations",
   "categories.manage": "Manage games & categories",
   "banners.manage": "Manage banners",
+  "announcements.manage": "Manage pop-up announcements",
   "customers.view": "View customers",
   "payments.view": "View payments",
   "wallet.manage": "Manage wallet transactions",

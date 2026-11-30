@@ -28,30 +28,41 @@ export function BannerCarousel({ banners }: { banners: Banner[] }) {
   if (banners.length === 0) return null;
 
   return (
+    // Breaks out of the page container so neighbouring slides peek in at the viewport edges.
     <div
-      className="flex w-full flex-col items-center"
+      className="ml-[calc(50%-50vw)] w-screen"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
-      <div className="w-full overflow-hidden rounded-xl">
+      <div className="relative overflow-hidden">
         <div
-          className="flex transition-transform duration-700 ease-in-out"
-          style={{ transform: `translateX(-${index * 100}%)` }}
+          className="banner-track ml-[50%] flex items-start transition-transform duration-700 ease-in-out"
+          style={{
+            transform: `translateX(calc(var(--slide-w) * -0.5 - ${index} * (var(--slide-w) + var(--slide-gap))))`,
+          }}
         >
-          {banners.map((banner) => {
+          {banners.map((banner, slideIndex) => {
+            const active = slideIndex === index;
             const image = (
               <img
                 src={banner.image}
                 alt={banner.title || "GONTOP promotion"}
-                className="block h-auto w-full object-contain"
+                className="block h-auto w-full rounded-xl"
                 loading="lazy"
                 decoding="async"
               />
             );
 
             return (
-              <div key={banner.id} className="w-full shrink-0">
-                {banner.link ? (
+              <div
+                key={banner.id}
+                className={`w-[var(--slide-w)] flex-none transition-opacity duration-700 ${
+                  active ? "opacity-100" : "cursor-pointer opacity-40"
+                }`}
+                style={{ marginRight: slideIndex < banners.length - 1 ? "var(--slide-gap)" : undefined }}
+                onClick={active ? undefined : () => setIndex(slideIndex)}
+              >
+                {active && banner.link ? (
                   banner.link.startsWith("http") ? (
                     <a href={banner.link} target="_blank" rel="noreferrer">
                       {image}
@@ -66,22 +77,22 @@ export function BannerCarousel({ banners }: { banners: Banner[] }) {
             );
           })}
         </div>
-      </div>
 
-      {banners.length > 1 && (
-        <div className="mt-2 flex h-2 justify-center gap-2">
-          {banners.map((banner, dotIndex) => (
-            <button
-              key={banner.id}
-              onClick={() => setIndex(dotIndex)}
-              aria-label={`Go to banner ${dotIndex + 1}`}
-              className={`h-1.5 rounded-sm bg-orange-500 transition-all ${
-                dotIndex === index ? "w-5 opacity-100" : "w-3.5 opacity-50"
-              }`}
-            />
-          ))}
-        </div>
-      )}
+        {banners.length > 1 && (
+          <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-2">
+            {banners.map((banner, dotIndex) => (
+              <button
+                key={banner.id}
+                onClick={() => setIndex(dotIndex)}
+                aria-label={`Go to banner ${dotIndex + 1}`}
+                className={`h-2 rounded-full transition-all ${
+                  dotIndex === index ? "w-6 bg-white" : "w-2 bg-white/50"
+                }`}
+              />
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

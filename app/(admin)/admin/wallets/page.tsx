@@ -25,6 +25,7 @@ import {
 } from "@/components/admin/ui";
 import { WorkspaceNav } from "@/components/admin/workspace-nav";
 import { NoAccess } from "@/components/admin/no-access";
+import { StatusBadge } from "@/components/status-badge";
 import { WALLET_TX_TYPES, type WalletTxType } from "@/db/schema";
 import { getSession } from "@/lib/auth";
 import { formatBDT } from "@/lib/money";
@@ -232,7 +233,7 @@ export default async function AdminWalletsPage({
                         </td>
                         <td className={`${tdCls} whitespace-nowrap text-sm font-black ${positive ? "text-emerald-600" : "text-gray-800"}`}>{positive ? "+" : ""}{formatBDT(entry.amount)}</td>
                         <td className={`${tdCls} whitespace-nowrap text-xs text-gray-500`}><span className="font-semibold">{formatBDT(entry.balanceBefore)}</span> → <span className="font-black text-gray-900">{formatBDT(entry.balanceAfter)}</span></td>
-                        <td className={`${tdCls} text-xs text-gray-500`}><p className="capitalize">{entry.referenceType || "—"}</p><p className="max-w-[150px] truncate font-mono text-[10px]">{entry.referenceId || "No reference"}</p></td>
+                        <td className={`${tdCls} text-xs text-gray-500`}>{hasLinkedRecord(entry) ? <LinkedRecord entry={entry} /> : <><p className="capitalize">{entry.referenceType || "—"}</p><p className="max-w-[150px] truncate font-mono text-[10px]">{entry.referenceId || "No reference"}</p></>}</td>
                         <td className={`${tdCls} whitespace-nowrap text-xs font-medium text-gray-500`}>{new Date(entry.createdAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</td>
                         <td className={`${tdCls} text-right`}><Link href={`/admin/customers/${entry.userId}?tab=wallet`} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 text-[11px] font-extrabold text-gray-600 hover:border-gray-900 hover:bg-gray-950 hover:text-white">Open <ArrowRight className="h-3 w-3" /></Link></td>
                       </tr>
@@ -252,6 +253,7 @@ export default async function AdminWalletsPage({
                       <p className={`shrink-0 text-sm font-black ${positive ? "text-emerald-600" : "text-gray-800"}`}>{positive ? "+" : ""}{formatBDT(entry.amount)}</p>
                     </div>
                     <p className="mt-2 text-xs leading-relaxed text-gray-600">{entry.description || "No description"}</p>
+                    {hasLinkedRecord(entry) && <div className="mt-2 text-xs"><LinkedRecord entry={entry} /></div>}
                     <div className="mt-3 flex items-center justify-between gap-3 text-[10px] text-gray-400"><span>Balance {formatBDT(entry.balanceAfter)}</span><span>{new Date(entry.createdAt).toLocaleString("en-GB")}</span></div>
                     <Link href={`/admin/customers/${entry.userId}?tab=wallet`} className="mt-3 flex h-9 w-full items-center justify-center rounded-xl border border-gray-200 text-xs font-extrabold text-gray-700">Open customer ledger</Link>
                   </li>
@@ -285,5 +287,41 @@ function ResultFooter({
       <p className="text-xs font-semibold text-gray-500">Showing {rangeStart}–{rangeEnd} of {result.total.toLocaleString()}</p>
       <Pagination page={result.page} pageCount={result.pageCount} buildHref={hrefFor} />
     </footer>
+  );
+}
+
+type LinkedEntry = {
+  orderId: number | null;
+  orderNumber: number | null;
+  orderStatus: string | null;
+  paymentId: string | null;
+  paymentStatus: string | null;
+  invoiceId: string | null;
+};
+
+function hasLinkedRecord(entry: LinkedEntry) {
+  return entry.orderId !== null || entry.paymentId !== null;
+}
+
+/** Wallet-paid orders and gateway top-ups, with their current status and a link to the record. */
+function LinkedRecord({ entry }: { entry: LinkedEntry }) {
+  if (entry.orderId !== null) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        <Link href={`/admin/orders/${entry.orderId}`} className="font-extrabold text-gray-900 hover:text-accent-orange">
+          Order #{entry.orderNumber}
+        </Link>
+        {entry.orderStatus && <StatusBadge status={entry.orderStatus} />}
+      </span>
+    );
+  }
+  const query = entry.invoiceId ? `&q=${encodeURIComponent(entry.invoiceId)}` : "";
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <Link href={`/admin/payments?type=wallet_deposit${query}`} className="font-extrabold text-gray-900 hover:text-accent-orange">
+        Top-up
+      </Link>
+      {entry.paymentStatus && <StatusBadge status={entry.paymentStatus} />}
+    </span>
   );
 }

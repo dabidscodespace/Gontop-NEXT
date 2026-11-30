@@ -26,6 +26,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { getSession } from "@/lib/auth";
 import { getFulfillmentProvider } from "@/lib/fulfillment";
 import { formatBDT } from "@/lib/money";
+import { orderPaymentLabel } from "@/lib/payment-labels";
 import { hasPermission } from "@/lib/permissions";
 import {
   getAdminLabels,
@@ -98,7 +99,12 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   const remaining = Math.max(0, Number(order.total) - refunded);
   const canRefundOrder = canRefund && Boolean(order.paidAt) && remaining > 0 && order.status !== "refunded";
 
-  const orderPayment = payments.find((p) => p.type === "order");
+  const orderPayment = payments.find((p) => p.type === "order" && p.gateway !== "wallet");
+  const methodLabel = orderPaymentLabel({
+    walletAmount: order.walletAmount,
+    gatewayAmount: order.gatewayAmount,
+    gatewayMethod: orderPayment?.paymentMethod ?? null,
+  });
 
   const provider = getFulfillmentProvider();
   const processingStart = history
@@ -129,7 +135,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
       at: new Date(order.createdAt),
       title: "Order placed",
       actor: "Customer",
-      detail: `${formatBDT(order.total)} via ${orderPayment?.paymentMethod || order.paymentMethod || "—"}`,
+      detail: `${formatBDT(order.total)} via ${methodLabel}`,
       tone: "bg-gray-400",
     },
     ...history
@@ -175,8 +181,6 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
         }
         description={
           <span className="inline-flex flex-wrap items-center gap-2">
-            <span className="font-mono">{order.publicId}</span>
-            <CopyButton value={order.publicId} compact label="Copy public order ID" />
             <span className="text-white/25">·</span>
             Placed {dateTime(order.createdAt)}
           </span>
@@ -224,7 +228,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
           <Row label="Total">
             <span className="font-bold">{formatBDT(order.total)}</span>{" "}
             <span className="text-gray-500">
-              via {orderPayment?.paymentMethod || order.paymentMethod || "—"}
+              via {methodLabel}
               {Number(order.walletAmount) > 0 && Number(order.gatewayAmount) > 0
                 ? ` · wallet ${formatBDT(order.walletAmount)} + gateway ${formatBDT(order.gatewayAmount)}`
                 : ""}

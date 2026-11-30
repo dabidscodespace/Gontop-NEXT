@@ -15,16 +15,19 @@ import {
   AccountAvatar,
   AccountHero,
   AccountTabs,
+  isProfileVerified,
   memberFor,
   parseAccountTab,
 } from "@/components/store/account-shell";
 import { AvatarUploader } from "@/components/store/avatar-uploader";
 import { PasswordForm, ProfileForm } from "@/components/store/account-forms";
 import { LogoutButton } from "@/components/store/logout-button";
+import type { ShareProfileData } from "@/components/store/share-profile-card";
 import { WalletPanel } from "@/components/store/wallet-panel";
 import { getSession } from "@/lib/auth";
+import { getSpendLevel } from "@/lib/levels";
 import { getSettings } from "@/lib/settings";
-import { getLifetimeSpend, getUserOrders } from "@/lib/services/orders";
+import { getLifetimeSpend, getShareProfileStats, getUserOrders } from "@/lib/services/orders";
 import { getWalletBalance, getWalletSummary } from "@/lib/services/wallet";
 
 export const dynamic = "force-dynamic";
@@ -49,12 +52,26 @@ export default async function AccountPage({
   if (!user)
     redirect(`/login?next=${encodeURIComponent(`/account?tab=${tab}`)}`);
 
-  const [orders, balance, spent, settings] = await Promise.all([
+  const [orders, balance, spent, settings, shareStats] = await Promise.all([
     getUserOrders(user.id),
     getWalletBalance(user.id),
     getLifetimeSpend(user.id),
     getSettings(),
+    getShareProfileStats(user.id),
   ]);
+
+  const shareLevel = getSpendLevel(shareStats.totalSpent).current;
+  const shareData: ShareProfileData = {
+    name: user.name || user.email.split("@")[0],
+    verified: isProfileVerified(user),
+    picture: user.picture,
+    memberSince: new Date(user.createdAt).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "Asia/Dhaka" }),
+    level: { name: shareLevel.name, color: shareLevel.color },
+    orderCount: shareStats.orderCount,
+    totalSpent: shareStats.totalSpent,
+    monthSpent: shareStats.monthSpent,
+    topGames: shareStats.topGames,
+  };
 
   let content: React.ReactNode;
   if (tab === "orders") {
@@ -224,6 +241,7 @@ export default async function AccountPage({
           orderCount={orders.length}
           spent={spent}
           createdAt={user.createdAt}
+          share={shareData}
         />
         <AccountTabs active={tab} />
         <div className="mt-6">{content}</div>

@@ -251,6 +251,69 @@ async function main() {
   const cancelled = await getOrderWithDetails(hybrid.publicId);
   check("cancelled status stored", cancelled?.order.status === "cancelled");
 
+  console.log("\n▸ Unpaid order expiry");
+  const walletBeforeExpiring = await getWalletBalance(user.id);
+  const expiring = await createOrder(user.id, {
+    productId: product.id,
+    items: [{ variationId: large.id, quantity: 1 }],
+    playerFields,
+    paymentType: "hybrid",
+    walletAmount: 200,
+    customerNote: "",
+  });
+  const { sweepOrderPayments } = await import("../lib/services/payments");
+  await sweepOrderPayments();
+  check("fresh unpaid order is not expired early", (await getOrderWithDetails(expiring.publicId))?.order.status === "pending_payment");
+  await db
+    .update(schema.orders)
+    .set({ createdAt: new Date(Date.now() - 61 * 60 * 1000) })
+    .where(eq(schema.orders.id, expiring.orderId));
+  await sweepOrderPayments();
+  const expired = await getOrderWithDetails(expiring.publicId);
+  check("unpaid order expires after 60 minutes", expired?.order.status === "cancelled");
+  check("expired order returns wallet portion", (await getWalletBalance(user.id)) === walletBeforeExpiring);
+  check("expired order releases stock", (await largeStock()) === 5, `stock=${await largeStock()}`);
+
+  console.log("\n▸ Admin cancellation of unpaid hybrid orders");
+  const walletBeforeAdminCancel = await getWalletBalance(user.id);
+  const adminHybrid = await createOrder(user.id, {
+    productId: product.id,
+    items: [{ variationId: large.id, quantity: 1 }],
+    playerFields,
+    paymentType: "hybrid",
+    walletAmount: 200,
+    customerNote: "",
+  });
+  check("admin-cancel hybrid order debits wallet", (await getWalletBalance(user.id)) === walletBeforeAdminCancel - 200);
+  await updateOrderStatus({ orderId: adminHybrid.orderId, status: "cancelled", adminId, note: "Test" });
+  check("admin cancel returns wallet portion", (await getWalletBalance(user.id)) === walletBeforeAdminCancel);
+  check("admin cancel releases stock", (await largeStock()) === 5, `stock=${await largeStock()}`);
+  await updateOrderStatus({ orderId: adminHybrid.orderId, status: "failed", adminId, note: "Test" });
+  check("re-failing a cancelled order does not refund twice", (await getWalletBalance(user.id)) === walletBeforeAdminCancel);
+  const { getWalletSummary, getWalletTransactionDetail } = await import("../lib/services/wallet");
+  const walletSummary = await getWalletSummary(user.id, 50);
+  const orderRows = walletSummary.transactions.filter((tx) => tx.order?.publicId === adminHybrid.publicId);
+  check("wallet history links order entries to their order", orderRows.length === 2, `rows=${orderRows.length}`);
+  check("wallet history shows the order's current status", orderRows.every((tx) => tx.order?.status === "failed"));
+  const refundRow = orderRows.find((tx) => tx.type === "refund");
+  const refundDetail = refundRow ? await getWalletTransactionDetail(refundRow.id, user.id) : null;
+  check("wallet entry detail links to its order", refundDetail?.order?.publicId === adminHybrid.publicId);
+  check("wallet entry detail is hidden from other customers", (await getWalletTransactionDetail(refundRow?.id ?? "", "someone-else")) === null);
+
+  const { getWalletTopup } = await import("../lib/services/wallet");
+  const topupId = newId();
+  await db.insert(schema.payments).values({ id: topupId, userId: user.id, type: "wallet_deposit", gateway: "uddoktapay", invoiceId: "TEST-TOPUP-LEDGER", amount: "150.00", status: "completed", paymentMethod: "bKash Personal", completedAt: new Date() });
+  await db.transaction(async (tx) => {
+    await applyWalletEntry(tx, { userId: user.id, amount: 150, type: "deposit", description: "Wallet deposit TEST-TOPUP-LEDGER", referenceType: "payment", referenceId: topupId, idempotent: true });
+  });
+  const topupView = await getWalletTopup(topupId, user.id);
+  check("top-up status shows its credit and balance", topupView?.payment.status === "completed" && topupView.walletEntryId !== null && topupView.credited === 150);
+  check("top-up status is hidden from other customers", (await getWalletTopup(topupId, "someone-else")) === null);
+  const topupLedger = await listWalletTransactionsAdmin({ search: "TEST-TOPUP-LEDGER" });
+  check("admin ledger links top-ups to their payment status", topupLedger.rows.some((entry) => entry.paymentId === topupId && entry.paymentStatus === "completed"));
+  const orderLedger = await listWalletTransactionsAdmin({ search: adminHybrid.publicId });
+  check("admin ledger links wallet orders to their order status", orderLedger.rows.some((entry) => entry.orderId === adminHybrid.orderId && entry.orderStatus === "failed"));
+
   console.log("\n▸ Fulfillment transitions");
   const fulfillment = await createOrder(user.id, {
     productId: product.id,

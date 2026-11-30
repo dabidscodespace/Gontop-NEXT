@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or } from "drizzle-orm";
 
 import {
   orderHistory,
@@ -16,7 +16,7 @@ import { AppError, money, sameAmount } from "@/lib/money";
 import { assertStoreOpen, getSettings } from "@/lib/settings";
 import { createCharge, paymentGatewayConfigured, verifyCharge } from "@/lib/uddoktapay";
 import { absoluteUrl } from "@/lib/urls";
-import { startProcessingAfterPayment } from "@/lib/services/orders";
+import { cancelUnpaidOrder, startProcessingAfterPayment } from "@/lib/services/orders";
 import { applyWalletEntry } from "@/lib/services/wallet";
 
 export async function initOrderGatewayPayment(orderId: number, userId: string) {
@@ -48,11 +48,13 @@ export async function initOrderGatewayPayment(orderId: number, userId: string) {
   if (amount < 1) throw new AppError("There is no gateway amount to pay.", 422);
 
   const publicId = row.order.publicId;
+  const paymentId = newId();
   const charge = await createCharge({
     fullName: row.order.playerFields["Player Name"] || row.name || "GONTOP customer",
     email: row.email,
     amount,
     metadata: {
+      payment_id: paymentId,
       order_id: String(row.order.id),
       order_public_id: publicId,
       user_id: userId,
@@ -64,7 +66,7 @@ export async function initOrderGatewayPayment(orderId: number, userId: string) {
   });
 
   await db.insert(payments).values({
-    id: newId(),
+    id: paymentId,
     userId,
     orderId,
     type: "order",
@@ -106,18 +108,19 @@ export async function initWalletDeposit(userId: string, requestedAmount: number)
   const user = userRows[0];
   if (!user) throw new AppError("Account not found.", 404);
 
+  const paymentId = newId();
   const charge = await createCharge({
     fullName: user.name || "GONTOP customer",
     email: user.email,
     amount,
-    metadata: { user_id: userId, type: "wallet_deposit" },
-    redirectUrl: await absoluteUrl("/account?tab=wallet"),
-    cancelUrl: await absoluteUrl("/account?tab=wallet&deposit=cancelled"),
+    metadata: { payment_id: paymentId, user_id: userId, type: "wallet_deposit" },
+    redirectUrl: await absoluteUrl(`/wallet/topups/${paymentId}`),
+    cancelUrl: await absoluteUrl(`/wallet/topups/${paymentId}?cancelled=1`),
     webhookUrl: await absoluteUrl("/api/webhooks/uddoktapay"),
   });
 
   await db.insert(payments).values({
-    id: newId(),
+    id: paymentId,
     userId,
     type: "wallet_deposit",
     gateway: "uddoktapay",
@@ -139,6 +142,72 @@ export type VerifyResult = {
 };
 
 /**
+ * Checkouts do not return an invoice id when created, so the invoice is linked
+ * to the open payment when the customer returns or the webhook fires. The
+ * gateway echoes the metadata we sent, so payment_id identifies the row
+ * exactly. Checkouts created before payment_id existed fall back to the newest
+ * unlinked open payment with the same user, type, order and amount.
+ */
+async function linkUnknownInvoice(
+  invoiceId: string,
+  actor: { userId?: string; isAdmin?: boolean },
+) {
+  const gateway = await verifyCharge(invoiceId);
+  if (gateway.status === "ERROR") {
+    throw new AppError(
+      "The payment gateway has no record of this invoice. Check that UDDOKTAPAY_API_KEY is the key of the merchant account you paid into.",
+      404,
+    );
+  }
+
+  const meta = gateway.metadata;
+  const userId = typeof meta.user_id === "string" ? meta.user_id : null;
+  const type =
+    meta.type === "order" || meta.type === "wallet_deposit" ? meta.type : null;
+  if (!userId || !type) return null;
+  if (!actor.isAdmin && actor.userId !== userId) {
+    throw new AppError("You do not have access to this payment.", 403);
+  }
+
+  const orderId =
+    type === "order" && typeof meta.order_id === "string" ? Number(meta.order_id) : null;
+  const paymentId = typeof meta.payment_id === "string" ? meta.payment_id : null;
+
+  const db = await getDb();
+  const open = and(
+    eq(payments.userId, userId),
+    eq(payments.type, type),
+    eq(payments.gateway, "uddoktapay"),
+    isNull(payments.invoiceId),
+    inArray(payments.status, ["initiated", "pending"]),
+  );
+  const candidates = await db
+    .select()
+    .from(payments)
+    .where(
+      paymentId
+        ? and(open, eq(payments.id, paymentId))
+        : and(open, orderId ? eq(payments.orderId, orderId) : undefined),
+    )
+    .orderBy(desc(payments.createdAt))
+    .limit(20);
+
+  // An exact payment_id match is linked even on an amount difference, so the
+  // mismatch is reported by verifyInvoice instead of hidden on another row.
+  const candidate = candidates.find(
+    (row) => paymentId !== null || sameAmount(gateway.amount, row.amount),
+  );
+  if (!candidate) return null;
+
+  const [linked] = await db
+    .update(payments)
+    .set({ invoiceId, updatedAt: new Date() })
+    .where(and(eq(payments.id, candidate.id), isNull(payments.invoiceId)))
+    .returning();
+  return linked ?? null;
+}
+
+/**
  * The only place a payment is allowed to become "paid". It always calls the
  * gateway's verify endpoint; URL parameters and webhook payload statuses are
  * never trusted. Safe to call repeatedly.
@@ -154,7 +223,8 @@ export async function verifyInvoice(
     .where(eq(payments.invoiceId, invoiceId))
     .limit(1);
 
-  const existing = existingRows[0]?.payment;
+  const existing =
+    existingRows[0]?.payment ?? (await linkUnknownInvoice(invoiceId, actor));
   if (!existing) throw new AppError("Payment record not found.", 404);
   if (!actor.isAdmin && existing.userId !== actor.userId) {
     throw new AppError("You do not have access to this payment.", 403);
@@ -204,6 +274,37 @@ export async function verifyInvoice(
         .update(payments)
         .set({ status: "pending", raw: result.raw, updatedAt: new Date() })
         .where(eq(payments.id, payment.id));
+
+      // The customer paid at the gateway (a transaction exists) but it is not
+      // confirmed yet: the order goes On Hold. An unpaid checkout stays Pending Payment.
+      const paymentGiven = Boolean(result.transactionId || result.senderNumber);
+      if (paymentGiven && payment.orderId) {
+        const [order] = await tx
+          .select()
+          .from(orders)
+          .where(eq(orders.id, payment.orderId))
+          .limit(1)
+          .for("update");
+        if (order && order.status === "pending_payment") {
+          await tx
+            .update(orders)
+            .set({
+              status: "on_hold",
+              fulfillmentStatus: "on_hold",
+              updatedAt: new Date(),
+            })
+            .where(eq(orders.id, order.id));
+
+          await tx.insert(orderHistory).values({
+            orderId: order.id,
+            fromStatus: order.status,
+            toStatus: "on_hold",
+            changedByType: "system",
+            note: "Payment is being verified with the gateway. Processing starts once it is confirmed.",
+            customerVisible: true,
+          });
+        }
+      }
       return { status: "PENDING" as const };
     }
 
@@ -275,7 +376,7 @@ export async function verifyInvoice(
       };
     }
 
-    if (order.status === "pending_payment") {
+    if (order.status === "pending_payment" || order.status === "on_hold") {
       await tx
         .update(orders)
         .set({
@@ -301,13 +402,117 @@ export async function verifyInvoice(
     return {
       status: "COMPLETED" as const,
       orderPublicId: order.publicId,
-      orderStatus: order.status === "pending_payment" ? ("processing" as const) : order.status,
+      orderStatus:
+        order.status === "pending_payment" || order.status === "on_hold"
+          ? ("processing" as const)
+          : order.status,
     };
   });
 
   if (!processingOrderId) return committed;
   const orderStatus = await startProcessingAfterPayment(processingOrderId);
   return { ...committed, orderStatus };
+}
+
+/** Unpaid checkouts are cancelled this long after they were placed. */
+export const PENDING_PAYMENT_TTL_MINUTES = 60;
+
+const SWEEP_INTERVAL_MS = 3 * 1000;
+// Orders that went on hold recently are checked on every sweep, so an approval in
+// the UddoktaPay dashboard completes the order within seconds. Older holds are
+// checked less often, and holds older than the lookback are left alone.
+const ON_HOLD_FAST_WINDOW_MS = 10 * 60 * 1000;
+const ON_HOLD_SLOW_INTERVAL_MS = 30 * 1000;
+const ON_HOLD_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
+const SWEEP_BATCH_SIZE = 100;
+
+/**
+ * Background reconciliation of gateway orders, run every SWEEP_INTERVAL_MS:
+ * - An on-hold order (paid at the gateway, not yet confirmed) is re-verified
+ *   with the gateway. An approval made in the UddoktaPay dashboard then
+ *   completes the order within seconds, even if the webhook was missed.
+ * - A pending order past its window is verified once more, since it may have
+ *   been paid in the meantime, and then cancelled if it is still unpaid.
+ *   Cancelling restores its stock and wallet portion.
+ */
+export async function sweepOrderPayments(now = new Date()) {
+  const db = await getDb();
+  const expiryCutoff = new Date(now.getTime() - PENDING_PAYMENT_TTL_MINUTES * 60 * 1000);
+
+  const awaiting = await db
+    .select({ invoiceId: payments.invoiceId })
+    .from(payments)
+    .innerJoin(orders, eq(orders.id, payments.orderId))
+    .where(
+      and(
+        eq(payments.type, "order"),
+        eq(payments.gateway, "uddoktapay"),
+        isNotNull(payments.invoiceId),
+        inArray(payments.status, ["initiated", "pending"]),
+        or(
+          and(
+            eq(orders.status, "on_hold"),
+            gte(orders.updatedAt, new Date(now.getTime() - ON_HOLD_LOOKBACK_MS)),
+            or(
+              gte(orders.updatedAt, new Date(now.getTime() - ON_HOLD_FAST_WINDOW_MS)),
+              lte(payments.updatedAt, new Date(now.getTime() - ON_HOLD_SLOW_INTERVAL_MS)),
+            ),
+          ),
+          and(eq(orders.status, "pending_payment"), lt(orders.createdAt, expiryCutoff)),
+        ),
+      ),
+    )
+    .orderBy(asc(payments.updatedAt))
+    .limit(SWEEP_BATCH_SIZE);
+
+  for (const row of awaiting) {
+    if (!row.invoiceId) continue;
+    try {
+      await verifyInvoice(row.invoiceId, { isAdmin: true });
+    } catch (error) {
+      console.error(`Order payment sweep could not verify invoice ${row.invoiceId}`, error);
+    }
+  }
+
+  const expired = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .where(and(eq(orders.status, "pending_payment"), lt(orders.createdAt, expiryCutoff)))
+    .limit(SWEEP_BATCH_SIZE);
+
+  for (const order of expired) {
+    try {
+      // cancelUnpaidOrder re-reads the order under a row lock and leaves it
+      // alone if it was paid or put on hold in the meantime.
+      await cancelUnpaidOrder(
+        order.id,
+        `Payment was not received within ${PENDING_PAYMENT_TTL_MINUTES} minutes. The order expired.`,
+      );
+    } catch (error) {
+      console.error(`Could not expire order ${order.id}`, error);
+    }
+  }
+}
+
+const sweeperState = globalThis as typeof globalThis & { __gontopOrderSweeper?: { started: boolean; running: boolean } };
+
+/** Starts the sweep timer once per server process. */
+export function startOrderPaymentSweeper() {
+  const state = (sweeperState.__gontopOrderSweeper ??= { started: false, running: false });
+  if (state.started) return;
+  state.started = true;
+
+  setInterval(async () => {
+    if (state.running) return;
+    state.running = true;
+    try {
+      await sweepOrderPayments();
+    } catch (error) {
+      console.error("Order payment sweep failed", error);
+    } finally {
+      state.running = false;
+    }
+  }, SWEEP_INTERVAL_MS);
 }
 
 export async function expireStaleInvoices(userId: string) {

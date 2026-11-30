@@ -96,15 +96,18 @@ export async function createCharge(input: UddoktaChargeInput) {
   });
 
   const paymentUrl = data.payment_url;
-  const invoiceId = data.invoice_id;
 
   if (typeof paymentUrl !== "string" || !paymentUrl.startsWith("http")) {
     throw new AppError("The payment gateway did not return a checkout URL.", 502);
   }
 
+  // The create response has no invoice_id (the checkout URL hash is not one).
+  // The real invoice_id arrives on the return URL and is linked on verify.
+  const invoiceId = typeof data.invoice_id === "string" ? data.invoice_id : null;
+
   return {
     paymentUrl,
-    invoiceId: typeof invoiceId === "string" ? invoiceId : null,
+    invoiceId,
   };
 }
 

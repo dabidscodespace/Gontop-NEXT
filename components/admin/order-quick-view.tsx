@@ -11,7 +11,9 @@ import { btnPrimary, selectCls } from "@/components/admin/ui";
 import { StatusBadge } from "@/components/status-badge";
 import type { OrderPaymentStatus, OrderStatus } from "@/db/schema";
 import { formatBDT } from "@/lib/money";
+import { formatAdminDateTime } from "@/lib/dates";
 import { ORDER_STATUS_LABELS, PAYMENT_STATUS_LABELS } from "@/lib/order-status";
+import { orderPaymentLabel } from "@/lib/payment-labels";
 import type { getAdminOrder } from "@/lib/services/orders";
 import { cn } from "@/lib/utils";
 
@@ -25,8 +27,6 @@ const PAYMENT_TONE: Record<OrderPaymentStatus, string> = {
   refunded: "bg-purple-50 text-purple-700 ring-purple-200",
 };
 
-const dateTime = (value: Date | string) =>
-  new Date(value).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
 export function OrderQuickView({
   detail,
@@ -50,7 +50,7 @@ export function OrderQuickView({
   closeHref: string;
 }) {
   const { order } = detail;
-  const latestPayment = detail.payments[0];
+  const latestPayment = detail.payments.find((payment) => payment.gateway !== "wallet") ?? detail.payments[0];
   const verifiedPayment = detail.payments.find((payment) => payment.completedAt);
   const playerFields = Object.entries(order.playerFields ?? {});
   const messages = detail.notes.filter((note) => note.customerVisible).slice().reverse();
@@ -72,7 +72,7 @@ export function OrderQuickView({
         <header className="flex shrink-0 items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
           <div className="min-w-0">
             <p className="font-mono text-base font-bold">Order #{order.orderNumber}</p>
-            <p className="text-xs text-gray-500">{dateTime(order.createdAt)}</p>
+            <p className="text-xs text-gray-500">{formatAdminDateTime(order.createdAt)}</p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <StatusBadge status={order.status} />
               <span
@@ -130,7 +130,13 @@ export function OrderQuickView({
               <Row label="Total">
                 <span className="text-base">{formatBDT(order.total)}</span>
               </Row>
-              <Row label="Method">{order.paymentMethod}</Row>
+              <Row label="Method">
+                {orderPaymentLabel({
+                  walletAmount: order.walletAmount,
+                  gatewayAmount: order.gatewayAmount,
+                  gatewayMethod: latestPayment?.paymentMethod ?? null,
+                })}
+              </Row>
               <Row label="Transaction ID">
                 {latestPayment?.transactionId ? (
                   <>
@@ -151,9 +157,9 @@ export function OrderQuickView({
                   "—"
                 )}
               </Row>
-              <Row label="Paid at">{order.paidAt ? dateTime(order.paidAt) : "Not paid yet"}</Row>
+              <Row label="Paid at">{order.paidAt ? formatAdminDateTime(order.paidAt) : "Not paid yet"}</Row>
               <Row label="Verified at">
-                {verifiedPayment?.completedAt ? dateTime(verifiedPayment.completedAt) : "—"}
+                {verifiedPayment?.completedAt ? formatAdminDateTime(verifiedPayment.completedAt) : "—"}
               </Row>
             </dl>
           </Section>
@@ -216,9 +222,15 @@ export function OrderQuickView({
             ) : (
               <ActionForm action={updateOrderStatusAction} submitLabel="Save status" className="space-y-3">
                 <input type="hidden" name="orderId" value={order.id} />
+                <p className="flex items-center gap-2 text-xs font-semibold text-gray-600">
+                  Current status <StatusBadge status={order.status} />
+                </p>
                 <label className="block">
                   <span className="mb-1.5 block text-xs font-semibold text-gray-600">New status</span>
-                  <select name="status" className={cn(selectCls, "w-full")}>
+                  <select name="status" required defaultValue="" className={cn(selectCls, "w-full")}>
+                    <option value="" disabled>
+                      {`Current: ${ORDER_STATUS_LABELS[order.status]}`}
+                    </option>
                     {transitions.map((next) => (
                       <option key={next} value={next}>
                         {ORDER_STATUS_LABELS[next]}
@@ -238,7 +250,7 @@ export function OrderQuickView({
                 {messages.map((note) => (
                   <li key={note.id} className="rounded-xl bg-gray-50 p-3">
                     <p className="whitespace-pre-wrap text-sm text-gray-800">{note.content}</p>
-                    <p className="mt-1 text-[11px] text-gray-500">{dateTime(note.createdAt)}</p>
+                    <p className="mt-1 text-[11px] text-gray-500">{formatAdminDateTime(note.createdAt)}</p>
                   </li>
                 ))}
               </ul>

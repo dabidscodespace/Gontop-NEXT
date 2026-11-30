@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowDownLeft,
   ArrowUpRight,
   CheckCircle2,
+  ChevronRight,
   Hash,
   Loader2,
   Lock,
@@ -34,6 +36,8 @@ type Transaction = {
   description: string;
   status: string;
   createdAt: Date | string;
+  order: { publicId: string; orderNumber: number; status: string } | null;
+  payment: { transactionId: string | null; paymentMethod: string | null } | null;
 };
 
 const PRESETS = [100, 500, 1000, 2000];
@@ -223,7 +227,11 @@ export function WalletPanel({
               const value = money(transaction.amount);
               const positive = value > 0;
               return (
-                <li key={transaction.id} className="flex items-center gap-3 py-3.5">
+                <li key={transaction.id}>
+                <Link
+                  href={transaction.order ? `/orders/${transaction.order.publicId}` : `/wallet/${transaction.id}`}
+                  className="group -mx-2 flex items-center gap-3 rounded-xl px-2 py-3.5 transition hover:bg-gray-50/70 dark:hover:bg-white/5"
+                >
                   <div
                     className={cn(
                       "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset",
@@ -235,10 +243,30 @@ export function WalletPanel({
                     {positive ? <ArrowDownLeft className="h-4 w-4" /> : <ArrowUpRight className="h-4 w-4" />}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-extrabold capitalize text-gray-900 dark:text-white">
-                      {transaction.type.replace(/_/g, " ")}
-                    </p>
-                    <p className="truncate text-xs text-gray-500">{transaction.description}</p>
+                    {transaction.order ? (
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-sm font-extrabold text-gray-900 group-hover:text-accent-orange dark:text-white">
+                          Order #{transaction.order.orderNumber}
+                        </span>
+                        <StatusBadge status={transaction.order.status} className="scale-90" />
+                      </div>
+                    ) : (
+                      <p className="truncate text-sm font-extrabold capitalize text-gray-900 group-hover:text-accent-orange dark:text-white">
+                        {transaction.type === "deposit" ? "Wallet deposit" : transaction.type.replace(/_/g, " ")}
+                      </p>
+                    )}
+                    {transaction.type === "deposit" ? (
+                      <>
+                        {transaction.payment?.paymentMethod && (
+                          <p className="truncate text-xs text-gray-500">{transaction.payment.paymentMethod}</p>
+                        )}
+                        {transaction.payment?.transactionId && (
+                          <p className="truncate font-mono text-[11px] text-gray-400">{transaction.payment.transactionId}</p>
+                        )}
+                      </>
+                    ) : (
+                      <p className="truncate text-xs text-gray-500">{transaction.description}</p>
+                    )}
                     <p className="mt-0.5 text-[11px] text-gray-400">
                       {new Date(transaction.createdAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}
                     </p>
@@ -256,6 +284,8 @@ export function WalletPanel({
                     <p className="text-[11px] text-gray-400 tabular-nums">bal. {formatBDT(transaction.balanceAfter)}</p>
                     {transaction.status !== "completed" && <StatusBadge status={transaction.status} className="mt-1 scale-90" />}
                   </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-gray-300 transition group-hover:translate-x-0.5 group-hover:text-accent-orange" />
+                </Link>
                 </li>
               );
             })}

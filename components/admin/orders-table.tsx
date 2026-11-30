@@ -250,7 +250,7 @@ export function OrdersTable({
                   </div>
                 </td>
                 <td className={tdCls}>
-                  <p className="text-xs font-bold capitalize text-gray-700">{row.paymentMethod.replace(/_/g, " ")}</p>
+                  <p className="text-xs font-bold text-gray-700">{row.paymentMethod}</p>
                   <p className="max-w-[150px] truncate font-mono text-[10px] text-gray-400" title={row.transactionId ?? undefined}>
                     {row.transactionId || row.senderNumber || "No transaction ID"}
                   </p>
@@ -302,7 +302,7 @@ export function OrdersTable({
               </div>
               <div className="min-w-0">
                 <p className="text-[10px] font-bold uppercase tracking-wide text-gray-400">Payment</p>
-                <p className="mt-0.5 truncate font-bold capitalize text-gray-700">{row.paymentMethod.replace(/_/g, " ")}</p>
+                <p className="mt-0.5 truncate font-bold text-gray-700">{row.paymentMethod}</p>
               </div>
               <div className="min-w-0">
                 <p className="text-[10px] font-bold uppercase tracking-wide text-gray-400">Placed</p>

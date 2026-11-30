@@ -14,6 +14,7 @@ import {
   wallets,
 } from "@/db/schema";
 import { getDb } from "@/lib/db";
+import { labelOrderReferences } from "@/lib/services/wallet";
 import { money } from "@/lib/money";
 
 export async function getDashboardStats() {
@@ -238,7 +239,7 @@ export async function getCustomerDetail(userId: string) {
     user,
     balance: money(walletRows[0]?.balance),
     orders: orderRows,
-    transactions: txRows,
+    transactions: await labelOrderReferences(txRows),
     summary: {
       orders: Number(orderSummary?.total ?? 0),
       paidOrders: Number(orderSummary?.paid ?? 0),

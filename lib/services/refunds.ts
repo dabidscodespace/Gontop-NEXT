@@ -54,7 +54,7 @@ export async function refundOrder(input: {
         userId: order.userId,
         amount,
         type: "refund",
-        description: `Refund for order ${order.publicId}: ${input.reason}`,
+        description: `Refund for order #${order.orderNumber}: ${input.reason}`,
         referenceType: "refund",
         referenceId: refundId,
         adminId: input.adminId,
@@ -137,7 +137,7 @@ export async function refundOrder(input: {
         transactionId: payment.transactionId!,
         paymentMethod: payment.paymentMethod!,
         amount,
-        productName: `GONTOP order ${order.publicId}`,
+        productName: `GONTOP order #${order.orderNumber}`,
         reason: input.reason,
       });
       gatewayReference = result.reference ?? gatewayReference;

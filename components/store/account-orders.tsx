@@ -9,7 +9,8 @@ type Order = Awaited<ReturnType<typeof getUserOrders>>[number];
 
 const FILTERS = [
   { value: "all", label: "All", statuses: null },
-  { value: "processing", label: "Processing", statuses: ["processing", "on_hold"] },
+  { value: "processing", label: "Processing", statuses: ["processing"] },
+  { value: "on_hold", label: "On hold", statuses: ["on_hold"] },
   { value: "pending", label: "Pending", statuses: ["pending_payment"] },
   { value: "completed", label: "Completed", statuses: ["completed"] },
   { value: "failed", label: "Failed", statuses: ["failed"] },
@@ -37,7 +38,7 @@ export function AccountOrders({
   );
 
   const completed = orders.filter((order) => order.status === "completed");
-  const processing = orders.filter((order) => matchesFilter(FILTERS[1].statuses, order.status));
+  const processing = orders.filter((order) => order.status === "processing" || order.status === "on_hold");
   const totalSpent = completed.reduce((sum, order) => sum + money(order.total), 0);
 
   const filterHref = (value: string) => {
