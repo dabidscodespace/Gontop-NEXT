@@ -42,6 +42,13 @@ function isPgliteUrl(url: string) {
 async function createDb(): Promise<DB> {
   const url = process.env.DATABASE_URL?.trim();
 
+  if (!url) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("DATABASE_URL must point to a PostgreSQL database in production.");
+    }
+    // Local development only: PGlite fallback with no data directory yet.
+  }
+
   if (!url || isPgliteUrl(url)) {
     const location = url
       ? url.slice("pglite:".length).replace(/^\/\//, "")
