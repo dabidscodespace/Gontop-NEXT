@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   HelpCircle,
+  KeyRound,
   LogOut,
   Plus,
   Search,
@@ -263,7 +264,8 @@ export function Header({
   const menuItems: MenuItem[] = [
     { icon: Wallet, label: "G Coin Wallet", href: "/account?tab=wallet" },
     { icon: ShoppingBag, label: "My Orders", href: "/account?tab=orders" },
-    { icon: Settings, label: "Profile", href: "/account" },
+    { icon: KeyRound, label: "License Keys", href: "/account?tab=licenses" },
+    { icon: Settings, label: "Profile", href: "/account?tab=profile" },
     { icon: HelpCircle, label: "Support", href: supportUrl, external: true },
   ];
 
@@ -303,7 +305,6 @@ export function Header({
             >
               <Search className="h-4.5 w-4.5" />
             </button>
-
             {user && (
               <Link
                 href="/account?tab=wallet"

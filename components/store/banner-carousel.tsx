@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 type Banner = {
   id: number;
@@ -11,88 +11,110 @@ type Banner = {
   link: string | null;
 };
 
+
 export function BannerCarousel({ banners }: { banners: Banner[] }) {
-  const [index, setIndex] = useState(0);
+  const count = banners.length;
+  // Three copies keep a neighbour on both sides of the active slide, even with a single banner.
+  const slides = [...banners, ...banners, ...banners];
+  const [position, setPosition] = useState(count);
+  const [animate, setAnimate] = useState(true);
   const [paused, setPaused] = useState(false);
 
-  const next = useCallback(() => {
-    setIndex((current) => (banners.length ? (current + 1) % banners.length : 0));
-  }, [banners.length]);
-
   useEffect(() => {
-    if (banners.length < 2 || paused) return;
-    const timer = window.setInterval(next, 5000);
+    if (count < 2 || paused) return;
+    const timer = window.setInterval(() => setPosition((current) => current + 1), 5000);
     return () => window.clearInterval(timer);
-  }, [banners.length, next, paused]);
+  }, [count, paused]);
 
-  if (banners.length === 0) return null;
+  // Once the track has moved onto an outer copy, jump silently to the matching slide in the middle copy.
+  // A timer (not transitionend) keeps this reliable even when the tab is in the background.
+  useEffect(() => {
+    if (position >= count && position < count * 2) return;
+    const middle = ((position % count) + count) % count + count;
+    const timer = window.setTimeout(() => {
+      setAnimate(false);
+      setPosition(middle);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [position, count]);
+
+  // Re-enable the slide transition once a silent jump has been committed.
+  useEffect(() => {
+    if (animate) return;
+    const frame = window.requestAnimationFrame(() => setAnimate(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, [animate]);
+
+  if (count === 0) return null;
+
+  const activeIndex = ((position % count) + count) % count;
 
   return (
-    // Breaks out of the page container so neighbouring slides peek in at the viewport edges.
     <div
-      className="ml-[calc(50%-50vw)] w-screen"
+      // Phones: one full-width banner. Desktop: active slide centred with neighbours peeking in on both sides.
+      className="relative aspect-[600/243] w-full overflow-hidden rounded-xl [--slide-left:0%] [--slide-step:100%] md:aspect-[3.25] md:[--slide-left:12%] md:[--slide-step:78%]"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
-      <div className="relative overflow-hidden">
-        <div
-          className="banner-track ml-[50%] flex items-start transition-transform duration-700 ease-in-out"
-          style={{
-            transform: `translateX(calc(var(--slide-w) * -0.5 - ${index} * (var(--slide-w) + var(--slide-gap))))`,
-          }}
-        >
-          {banners.map((banner, slideIndex) => {
-            const active = slideIndex === index;
-            const image = (
-              <img
-                src={banner.image}
-                alt={banner.title || "GONTOP promotion"}
-                className="block h-auto w-full rounded-xl"
-                loading="lazy"
-                decoding="async"
-              />
-            );
+      <div
+        className={`absolute inset-0 ${animate ? "transition-transform duration-700 ease-in-out" : ""}`}
+        style={{ transform: `translateX(calc(var(--slide-step) * ${-position}))` }}
+      >
+        {slides.map((banner, slideIndex) => {
+          const isActive = slideIndex === position;
+          const image = (
+            <img
+              src={banner.image}
+              alt={banner.title || "GONTOP promotion"}
+              className="h-full w-full object-cover"
+              loading="eager"
+            />
+          );
 
-            return (
-              <div
-                key={banner.id}
-                className={`w-[var(--slide-w)] flex-none transition-opacity duration-700 ${
-                  active ? "opacity-100" : "cursor-pointer opacity-40"
-                }`}
-                style={{ marginRight: slideIndex < banners.length - 1 ? "var(--slide-gap)" : undefined }}
-                onClick={active ? undefined : () => setIndex(slideIndex)}
-              >
-                {active && banner.link ? (
-                  banner.link.startsWith("http") ? (
-                    <a href={banner.link} target="_blank" rel="noreferrer">
-                      {image}
-                    </a>
-                  ) : (
-                    <Link href={banner.link}>{image}</Link>
-                  )
+          return (
+            <div
+              key={`${banner.id}-${slideIndex}`}
+              aria-hidden={!isActive}
+              className={`absolute top-0 aspect-[600/243] w-full overflow-hidden rounded-xl md:w-[76%] ${
+                animate ? "transition-opacity duration-700" : ""
+              } ${
+                isActive ? "opacity-100" : "cursor-pointer md:opacity-45"
+              }`}
+              style={{ left: `calc(var(--slide-left) + ${slideIndex} * var(--slide-step))` }}
+              onClick={isActive ? undefined : () => setPosition(slideIndex)}
+            >
+              {isActive && banner.link ? (
+                banner.link.startsWith("http") ? (
+                  <a href={banner.link} target="_blank" rel="noreferrer" className="block h-full w-full">
+                    {image}
+                  </a>
                 ) : (
-                  image
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {banners.length > 1 && (
-          <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-2">
-            {banners.map((banner, dotIndex) => (
-              <button
-                key={banner.id}
-                onClick={() => setIndex(dotIndex)}
-                aria-label={`Go to banner ${dotIndex + 1}`}
-                className={`h-2 rounded-full transition-all ${
-                  dotIndex === index ? "w-6 bg-white" : "w-2 bg-white/50"
-                }`}
-              />
-            ))}
-          </div>
-        )}
+                  <Link href={banner.link} className="block h-full w-full">
+                    {image}
+                  </Link>
+                )
+              ) : (
+                image
+              )}
+            </div>
+          );
+        })}
       </div>
+
+      {count > 1 && (
+        <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 gap-2">
+          {banners.map((banner, dotIndex) => (
+            <button
+              key={banner.id}
+              onClick={() => setPosition(count + dotIndex)}
+              aria-label={`Go to banner ${dotIndex + 1}`}
+              className={`h-2 rounded-full transition-all ${
+                dotIndex === activeIndex ? "w-6 bg-white" : "w-2 bg-white/50"
+              }`}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

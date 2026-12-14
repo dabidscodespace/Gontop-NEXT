@@ -13,6 +13,11 @@ import type {
 
 const POPULAR_SECTION_ID = "popular-games";
 
+const PILL_BASE =
+  "flex shrink-0 snap-start items-center gap-2 whitespace-nowrap rounded-full border px-4 py-1.5 text-xs font-bold shadow-sm transition-all sm:px-5 sm:py-2 sm:text-sm";
+const PILL_ACTIVE = `${PILL_BASE} border-orange-500 bg-orange-500 text-white shadow-md shadow-orange-500/30`;
+const PILL_IDLE = `${PILL_BASE} border-gray-200 bg-white text-gray-700 hover:border-orange-400 hover:text-orange-500`;
+
 type Section = { id: string; name: string };
 
 /**
@@ -115,7 +120,10 @@ export function CategoryShowcase({
     <>
       <nav className="sticky top-16 z-40 py-1">
         <div className="mx-auto max-w-6xl overflow-hidden px-3">
-          <div ref={navRef} className="no-scrollbar flex gap-3 overflow-x-auto">
+          <div
+            ref={navRef}
+            className="no-scrollbar flex snap-x scroll-px-3 gap-2 overflow-x-auto sm:gap-3"
+          >
             {sections.map((section) => {
               const active = section.id === activeId;
               return (
@@ -132,11 +140,7 @@ export function CategoryShowcase({
                     el.scrollIntoView({ behavior: "smooth", block: "start" });
                     window.history.replaceState(null, "", `#${section.id}`);
                   }}
-                  className={
-                    active
-                      ? "flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-orange-500 bg-orange-500 px-5 py-2 text-sm font-bold text-white shadow-md shadow-orange-500/30"
-                      : "flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-gray-200 bg-white px-5 py-2 text-sm font-bold text-gray-700 shadow-sm transition-all hover:border-orange-400 hover:text-orange-500"
-                  }
+                  className={active ? PILL_ACTIVE : PILL_IDLE}
                 >
                   {section.name}
                 </a>
